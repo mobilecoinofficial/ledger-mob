@@ -1,7 +1,7 @@
 use mc_core::slip10::Mnemonic;
 
 use ledger_mob_core::engine::Engine;
-use ledger_mob_tests::transaction::{test, TRANSACTIONS};
+use ledger_mob_tests::transaction::{test, test_with_memos, TRANSACTIONS};
 
 mod helpers;
 use helpers::*;
@@ -85,6 +85,62 @@ async fn tx4() -> anyhow::Result<()> {
     test(e.clone(), || approve_tx(&e), &TRANSACTIONS[3])
         .await
         .unwrap();
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tx3_memos() -> anyhow::Result<()> {
+    let _ = simplelog::TermLogger::init(
+        log::LevelFilter::Debug,
+        Default::default(),
+        TerminalMode::Mixed,
+        ColorChoice::Auto,
+    );
+
+    let mnemonic = Mnemonic::from_phrase(TRANSACTIONS[2].mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    e.unlock();
+
+    test_with_memos(
+        e.clone(),
+        || unlock(&e),
+        || approve_tx(&e),
+        &TRANSACTIONS[2],
+    )
+    .await
+    .unwrap();
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tx4_memos() -> anyhow::Result<()> {
+    let _ = simplelog::TermLogger::init(
+        log::LevelFilter::Debug,
+        Default::default(),
+        TerminalMode::Mixed,
+        ColorChoice::Auto,
+    );
+
+    let mnemonic = Mnemonic::from_phrase(TRANSACTIONS[3].mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    e.unlock();
+
+    test_with_memos(
+        e.clone(),
+        || unlock(&e),
+        || approve_tx(&e),
+        &TRANSACTIONS[3],
+    )
+    .await
+    .unwrap();
 
     Ok(())
 }

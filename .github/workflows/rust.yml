@@ -292,8 +292,8 @@ jobs:
           ~/.cargo
           ./target
 
-    - name: Install libusb / hidapi / libudev
-      run: sudo apt update && sudo apt install -y libusb-1.0-0 libusb-1.0-0-dev libudev-dev libdbus-1-dev
+    - name: Install libusb / hidapi / libudev / protoc
+      run: sudo apt update && sudo apt install -y libusb-1.0-0 libusb-1.0-0-dev libudev-dev libdbus-1-dev protobuf-compiler
 
     - name: Build library / simulator tests
       uses: actions-rs/cargo@v1
@@ -346,8 +346,8 @@ jobs:
         toolchain: nightly-2026-09-15
         override: true
     
-    - name: Install libusb / hidapi / libudev
-      run: sudo apt update && sudo apt install -y libusb-1.0-0 libusb-1.0-0-dev libudev-dev libdbus-1-dev
+    - name: Install libusb / hidapi / libudev / protoc
+      run: sudo apt update && sudo apt install -y libusb-1.0-0 libusb-1.0-0-dev libudev-dev libdbus-1-dev protobuf-compiler
 
     - name: Restore test cache
       uses: actions/cache/restore@v6
