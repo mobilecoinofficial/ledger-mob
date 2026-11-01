@@ -1,4 +1,4 @@
-#![allow(unused)]
+#![allow(unused, reason = "Test helpers are called externally")]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

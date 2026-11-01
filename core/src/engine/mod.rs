@@ -208,9 +208,8 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
         #[cfg(feature = "log")]
         log::debug!("event: {:02x?}", evt);
 
-        // Refuse to replace any type of request while awaiting user approval.
-        // This is checked prior to the digest update so a rejected
-        // event cannot alter the digest bound to the pending approval.
+        // Reject any new transaction or identity request while approval is pending (MOB-2026-H2, V-001, V-003)
+        // This is checked prior to the digest update so a rejected event cannot alter the digest bound to the pending approval.
         match (self.state, evt) {
             // Allowed (idle) states for TxInit and IdentSign events
             (s, Event::TxInit { .. } | Event::IdentSign { .. }) if s.is_idle() => (),
@@ -224,10 +223,8 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
             _ => (),
         }
 
-        // Update state digest (only applied for mutating events, and
-        // never while a transaction or identity request is pending
-        // approval, so an unexpected event from the host cannot alter
-        // the digest bound to the on-screen request)
+        // Update state digest (only applied for mutating events, and never while a transaction or identity request is pending
+        // approval, so an unexpected event from the host cannot alter the digest bound to the on-screen request)
         let pending = matches!(
             self.state,
             State::Pending | State::Ident(IdentState::Pending)
@@ -333,6 +330,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                     ident_uri,
                     challenge,
                 },
+                // Reject new identity requests if engine is not idle or approval is pending (MOB-2026-H2, V-003)
             ) if s.is_idle() => {
                 // Setup identity context
                 if self
@@ -380,6 +378,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                     account_index,
                     num_rings,
                 },
+                // Reject any new transaction if the engine is not idle or approval is pending (MOB-2026-H2, V-001)
             ) if s.is_idle() => {
                 // Set common transaction information
                 self.account_index = *account_index;
@@ -395,7 +394,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                 self.function.clear();
                 self.message.clear();
             }
-            // Reject transaction initialization in any other state
+            // Reject transaction initialization in any other state (MOB-2026-H2, V-001, V-003)
             // NOTE: this is unreachable due to filtering above, but we'll keep the explicit rejection for clarity.
             (_, Event::TxInit { .. }) => return Err(Error::InvalidState),
 
@@ -618,7 +617,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
 
     /// Lock the engine (requires approval for key requests and scanning)
     pub fn lock(&mut self) {
-        // MOB-04 - lock engine on timeout
+        // Lock engine on timeout (MOB-04)
         self.unlocked = false;
     }
 
@@ -1265,7 +1264,7 @@ mod test {
         assert_eq!(e.state(), State::Deny);
     }
 
-    /// A pending identity request cannot be replaced by the host
+    /// A pending identity request cannot be replaced by the host (MOB-2026-H2, V-003)
     #[cfg(feature = "ident")]
     #[test]
     fn ident_pending_rejects_ident_sign() {

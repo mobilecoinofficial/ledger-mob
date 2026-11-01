@@ -1,7 +1,5 @@
-#![allow(unused)]
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
-use alloc::string::ToString;
 use heapless::Vec;
 
 use ledger_mob_apdu::tx::FogId;
@@ -9,22 +7,19 @@ use strum::{Display, EnumIter, EnumString, EnumVariantNames};
 
 use mc_core::{
     account::{PublicSubaddress, ShortAddressHash},
-    keys::{RootViewPrivate, SubaddressViewPublic, TxOutPublic, TxOutTargetPublic},
+    keys::RootViewPrivate,
 };
-use mc_crypto_digestible::{DigestTranscript, Digestible};
-use mc_crypto_keys::{CompressedRistrettoPublic, RistrettoPublic};
+use mc_crypto_keys::CompressedRistrettoPublic;
 use mc_crypto_ring_signature::CompressedCommitment;
 
-use mc_transaction_summary::{
-    TransactionEntity, TxSummaryStreamingVerifierCtx, TxSummaryUnblindingReport,
-};
+use mc_transaction_summary::{TxSummaryStreamingVerifierCtx, TxSummaryUnblindingReport};
 use mc_transaction_types::{
     Amount, BlockVersion, MaskedAmount, TxInSummary, TxOutSummary, UnmaskedAmount,
 };
 
 use crate::{apdu::tx::TxPrivateKey, helpers::digest_public_address};
 
-use super::{Error, Event};
+use super::Error;
 
 /// Wrapper for streaming tx summaries
 pub struct Summarizer<const MAX_RECORDS: usize = 16> {
@@ -214,12 +209,14 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
         // Cache output address' for future display
         if let Some((h, _)) = &a {
             if !self.addresses.iter().any(|v| &v.short_hash == h) {
-                self.addresses.push(OutputAddress {
-                    short_hash: *h,
-                    address: address.cloned().unwrap(),
-                    fog_id: fog_info.map(|(f, _)| f).unwrap_or_default(),
-                    fog_sig: fog_info.map(|(_, s)| *s),
-                });
+                self.addresses
+                    .push(OutputAddress {
+                        short_hash: *h,
+                        address: address.cloned().unwrap(),
+                        fog_id: fog_info.map(|(f, _)| f).unwrap_or_default(),
+                        fog_sig: fog_info.map(|(_, s)| *s),
+                    })
+                    .map_err(|_| Error::InvalidLength)?;
             }
         }
 
@@ -235,7 +232,10 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
             Err(e) => {
                 #[cfg(feature = "log")]
                 log::error!("add_output_unblinding failed: {:?}", e);
+                #[cfg(not(feature = "log"))]
+                let _ = e;
 
+                // TODO(ryan): forward this error to the caller
                 return Err(Error::Unknown);
             }
         }
@@ -288,6 +288,8 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
             Err(e) => {
                 #[cfg(feature = "log")]
                 log::error!("add_input failed: {:?}", e);
+                #[cfg(not(feature = "log"))]
+                let _ = e;
 
                 return Err(Error::Unknown);
             }
@@ -331,10 +333,12 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
         };
 
         // Finalise verification report, this enforces the input / output
-        // counts and writes the message digest
+        // counts (MOB-2026-M4) and writes the message digest
         if let Err(e) = verifier.finalize(fee, tombstone_block, digest, &mut self.report) {
             #[cfg(feature = "log")]
             log::error!("summary finalize failed: {:?}", e);
+            #[cfg(not(feature = "log"))]
+            let _ = e;
 
             // Zero out the digest on verification failures to avoid leaking partial state
             digest.fill(0);
@@ -397,10 +401,10 @@ mod test {
 
     use log::*;
     use mc_core::consts::CHANGE_SUBADDRESS_INDEX;
-    use mc_core::{account::Account, keys::Key, subaddress::Subaddress};
+    use mc_core::{keys::Key, subaddress::Subaddress};
     use mc_transaction_summary::verify_tx_summary;
 
-    use ledger_mob_tests::transaction::{test, TRANSACTIONS};
+    use ledger_mob_tests::transaction::{TRANSACTIONS};
 
     use super::*;
 
@@ -428,7 +432,7 @@ mod test {
         extended_message_digest.copy_from_slice(&digest.0[..]);
 
         // Check signing_data matches computed mlsag_signing_digest
-        let (expected_digest, report) = verify_tx_summary(
+        let (expected_digest, _report) = verify_tx_summary(
             &extended_message_digest,
             &summary,
             &unblinding_data,

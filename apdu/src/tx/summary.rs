@@ -1,4 +1,3 @@
-#![allow(unused)]
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
 use core::str::FromStr;
@@ -8,7 +7,7 @@ use ledger_proto::ApduStatic;
 
 use mc_core::{
     account::{PublicSubaddress, RingCtAddress, ShortAddressHash},
-    keys::{Key, SubaddressSpendPublic, SubaddressViewPublic},
+    keys::{SubaddressSpendPublic, SubaddressViewPublic},
 };
 use mc_crypto_keys::CompressedRistrettoPublic;
 use mc_crypto_ring_signature::{CompressedCommitment, CurveScalar, Scalar};
@@ -450,7 +449,7 @@ impl TxSummaryAddTxOutUnblinding {
         );
 
         // Parse address information
-        let (address_spend_public, address_view_public, address_short_hash) = match &address {
+        let (address_spend_public, address_view_public, _address_short_hash) = match &address {
             Some((keys, hash)) => (keys.spend_public_key(), keys.view_public_key(), *hash),
             None => (Default::default(), Default::default(), Default::default()),
         };
@@ -724,8 +723,6 @@ impl TxSummaryBuild {
 
 #[cfg(test)]
 mod test {
-    use core::{any::type_name, mem::size_of};
-
     use curve25519_dalek::ristretto::RistrettoPoint;
     use mc_crypto_keys::{RistrettoPrivate, RistrettoPublic};
     use mc_util_from_random::FromRandom;

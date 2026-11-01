@@ -2,7 +2,7 @@
 
 //! Ledger MobileCoin App Constants
 
-#![allow(unused)]
+#![allow(unused, reason = "Not all constants are used in all builds")]
 
 use ledger_device_sdk::ecc::make_bip32_path;
 use ledger_device_sdk::ui::bitmaps::Glyph;
