@@ -404,7 +404,7 @@ mod test {
     use mc_core::{keys::Key, subaddress::Subaddress};
     use mc_transaction_summary::verify_tx_summary;
 
-    use ledger_mob_tests::transaction::{TRANSACTIONS};
+    use ledger_mob_tests::transaction::TRANSACTIONS;
 
     use super::*;
 

@@ -2,7 +2,8 @@ use mc_core::slip10::Mnemonic;
 
 use ledger_mob_core::engine::Engine;
 use ledger_mob_tests::transaction::{
-    refuses_pending_approval, retry_after_timeout, test, test_with_memos, TRANSACTIONS,
+    blind_signing_retry, refuses_pending_approval, retry_after_timeout, test, test_with_memos,
+    TRANSACTIONS,
 };
 
 mod helpers;
@@ -19,6 +20,9 @@ async fn tx1() -> anyhow::Result<()> {
     let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
 
     e.unlock();
+
+    // Block version 2 transactions have no summary, requiring blind signing
+    e.enable_blind_signing();
 
     test(e.clone(), || approve_tx(&e), &TRANSACTIONS[0])
         .await
@@ -37,6 +41,9 @@ async fn tx2() -> anyhow::Result<()> {
     let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
 
     e.unlock();
+
+    // Block version 2 transactions have no summary, requiring blind signing
+    e.enable_blind_signing();
 
     test(e.clone(), || approve_tx(&e), &TRANSACTIONS[1])
         .await
@@ -156,11 +163,31 @@ async fn tx_init_refuses_pending_approval() -> anyhow::Result<()> {
 
     let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
 
+    // The pending transaction sets the message directly (blind signing)
+    e.enable_blind_signing();
+
     refuses_pending_approval(e.clone(), || approve_tx(&e))
         .await
         .unwrap();
 
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_blind_signing_retry() -> anyhow::Result<()> {
+    let _ = simplelog::SimpleLogger::init(log::LevelFilter::Debug, Default::default());
+
+    let mnemonic = Mnemonic::from_phrase(MNEMONIC)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    blind_signing_retry(
+        e.clone(),
+        || async { e.enable_blind_signing() },
+        || approve_tx(&e),
+    )
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread")]

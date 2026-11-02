@@ -19,6 +19,10 @@ use ledger_mob_apdu::{
 
 use crate::Error;
 
+/// Status word returned by the app for `TxSetMessage` when blind signing is disabled
+/// (`0x6d00 | ledger_mob_core::engine::Error::BlindSigningDisabled`)
+const BLIND_SIGNING_DISABLED_STATUS: (u8, u8) = (0x6d, 0x11);
+
 mod key_image;
 mod memo;
 mod memo_signer;
@@ -104,29 +108,45 @@ impl<T: Device + Send> TransactionHandle<T> {
         })
     }
 
-    /// Set message for transaction
+    /// Set message for transaction (blind signing), the device rejects this
+    /// with [Error::BlindSigningDisabled] unless the user has enabled blind
+    /// signing in the app settings (see `AppFlags::BLIND_SIGNING`).
+    /// Use [TransactionHandle::set_tx_summary] where available.
     pub async fn set_message(&mut self, m: &[u8]) -> Result<(), Error> {
         let mut buff = [0u8; 256];
 
         // Build request
         let req = TxSetMessage::new(m);
 
-        // Update transaction digest
+        // Compute updated transaction digest, this is only committed once the
+        // device has accepted the request as the device does not update it for
+        // rejected requests (so the caller can enable blind signing and retry)
+        let mut digest = self.state.borrow().digest.clone();
+        digest.update(&req.hash());
 
-        let digest = {
-            let mut state = self.state.borrow_mut();
-            Digest::update(&mut state.digest, &req.hash()).clone()
-        };
         let mut t = self.t.lock().await;
 
         // Issue request
-        let resp = t
+        let resp = match t
             .request::<TxInfo>(req, &mut buff, self.info.request_timeout)
-            .await?;
+            .await
+        {
+            Ok(v) => v,
+            // Blind signing is disabled by default and must be enabled by the user
+            Err(ledger_lib::Error::UnknownStatus(a, b))
+                if (a, b) == BLIND_SIGNING_DISABLED_STATUS =>
+            {
+                return Err(Error::BlindSigningDisabled)
+            }
+            Err(e) => return Err(e.into()),
+        };
 
         // Check state and expected digest
         check_state(resp.state, TxState::Pending)?;
         check_digest(&resp.digest, &digest)?;
+
+        // Update transaction digest
+        self.state.borrow_mut().digest = digest;
 
         Ok(())
     }

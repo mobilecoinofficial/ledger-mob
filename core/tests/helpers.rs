@@ -29,6 +29,12 @@ impl TestEngine {
         e.unlock();
     }
 
+    /// Enable blind signing (`TxSetMessage`), disabled by default
+    pub fn enable_blind_signing(&self) {
+        let mut e = self.engine.lock().unwrap();
+        e.set_blind_signing(true);
+    }
+
     pub fn approve_ident(&self, approve: bool) {
         let mut e = self.engine.lock().unwrap();
         let d = e.digest().clone();
@@ -68,7 +74,11 @@ impl ledger_lib::Device for TestEngine {
 
         // Handle event
         let mut engine = self.engine.lock().unwrap();
-        let r = engine.update(&evt).unwrap();
+        let r = match engine.update(&evt) {
+            Ok(v) => v,
+            // Return engine errors as status words, matching the firmware
+            Err(e) => return Err(ledger_lib::Error::UnknownStatus(0x6d, e as u8)),
+        };
 
         // Encode output to response APDU
         let n = r.encode(buff).unwrap();

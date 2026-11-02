@@ -126,6 +126,9 @@ pub struct Engine<DRV: Driver, RNG: CryptoRng> {
     state: State,
     unlocked: bool,
 
+    /// Blind signing enable, off by default (MOB-2026-M2)
+    blind_signing: bool,
+
     account_index: u32,
     num_rings: usize,
 
@@ -172,6 +175,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
         Self {
             state: State::Init,
             unlocked: false,
+            blind_signing: false,
             message: Vec::new(),
             account_index: 0,
             digest: TxDigest::new(),
@@ -191,6 +195,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
     pub unsafe fn init(p: *mut Self, drv: DRV, rng: RNG) {
         addr_of_mut!((*p).state).write(State::Init);
         addr_of_mut!((*p).unlocked).write(false);
+        addr_of_mut!((*p).blind_signing).write(false);
         addr_of_mut!((*p).message).write(Vec::new());
         addr_of_mut!((*p).account_index).write(0);
         addr_of_mut!((*p).digest).write(TxDigest::new());
@@ -220,6 +225,12 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
             ) => return Err(Error::ApprovalPending),
             // Also reject TxInit or IdentSign from any other states
             (_, Event::TxInit { .. } | Event::IdentSign { .. }) => return Err(Error::InvalidState),
+            // Reject blind signing unless enabled by the user (MOB-2026-M2)
+            (State::SetMessage | State::BuildMemos(..), Event::TxSetMessage(_))
+                if !self.blind_signing =>
+            {
+                return Err(Error::BlindSigningDisabled)
+            }
             _ => (),
         }
 
@@ -437,9 +448,10 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
             }
 
             // Set transaction message (direct, bypasses TxSummary verification)
+            // NOTE: only reachable when blind signing is enabled, see check above (MOB-2026-M2)
             (State::SetMessage | State::BuildMemos(..), Event::TxSetMessage(m)) => {
-                // Check message length
-                if m.len() > self.message.capacity() {
+                // Check message length (MOB-2026-L7)
+                if m.len() != MSG_SIZE {
                     return Err(Error::InvalidLength);
                 }
                 // Set message value
@@ -619,6 +631,17 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
     pub fn lock(&mut self) {
         // Lock engine on timeout (MOB-04)
         self.unlocked = false;
+    }
+
+    /// Check whether blind signing (`TxSetMessage`) is enabled
+    pub fn blind_signing_enabled(&self) -> bool {
+        self.blind_signing
+    }
+
+    /// Enable or disable blind signing, this is disabled by default and
+    /// must only be enabled by explicit user action on the device.
+    pub fn set_blind_signing(&mut self, enabled: bool) {
+        self.blind_signing = enabled;
     }
 
     /// Fetch the current state digest, used to bind approvals to
@@ -1125,7 +1148,7 @@ mod test {
         pub static ref TESTS: [(State, Event); 4] = [
             (State::Init, Event::TxInit{ account_index: 0, num_rings: 13 }),
 
-            (State::SetMessage, Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa, 0xbb, 0xcc]).unwrap())),
+            (State::SetMessage, Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa; 32]).unwrap())),
 
             (State::Ready, Event::TxRingInit{ ring_size: RING_SIZE as u8, value: 100, token_id: 10, real_index: 3, subaddress_index: 8, onetime_private_key: None }),
 
@@ -1175,6 +1198,9 @@ mod test {
     fn valid_events() {
         let mut e = Engine::new(TestDriver::new());
 
+        // TESTS includes a blind signing request
+        e.set_blind_signing(true);
+
         for (_state, evt) in &*TESTS {
             // Fire expected event
             let r = e.update(evt);
@@ -1187,6 +1213,7 @@ mod test {
     /// Setup an engine with a blind transaction pending approval
     fn pending_engine(message: &[u8]) -> Engine<TestDriver, DefaultRng> {
         let mut e = Engine::new(TestDriver::new());
+        e.set_blind_signing(true);
 
         e.update(&Event::TxInit {
             account_index: 0,
@@ -1262,6 +1289,135 @@ mod test {
         // Approval following cancellation has no effect
         e.approve(&digest);
         assert_eq!(e.state(), State::Deny);
+    }
+
+    /// Blind signing is disabled by default and rejected without altering state or digest (MOB-2026-M2)
+    #[test]
+    fn blind_signing_disabled_by_default() {
+        let mut e = Engine::new(TestDriver::new());
+        assert!(!e.blind_signing_enabled());
+
+        let r = e
+            .update(&Event::TxInit {
+                account_index: 0,
+                num_rings: 1,
+            })
+            .expect("Init transaction");
+        let (state, digest) = match r {
+            Output::State { state, digest } => (state, digest),
+            _ => panic!("Unexpected response: {r:?}"),
+        };
+        assert_eq!(state, State::BuildMemos(0));
+
+        let msg = Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa; 32]).unwrap());
+
+        // Rejected, with no change to state, message or digest
+        assert_eq!(e.update(&msg), Err(Error::BlindSigningDisabled));
+        assert_eq!(e.state(), State::BuildMemos(0));
+        assert_eq!(e.message(), None);
+        assert_eq!(e.digest(), &digest);
+
+        // Repeated requests are rejected in the same way
+        assert_eq!(e.update(&msg), Err(Error::BlindSigningDisabled));
+        assert_eq!(e.state(), State::BuildMemos(0));
+        assert_eq!(e.digest(), &digest);
+
+        // Pending state is unreachable, approval has no effect
+        e.approve(&digest);
+        assert_eq!(e.state(), State::BuildMemos(0));
+    }
+
+    /// Blind signing is accepted once enabled, and rejected again once disabled (MOB-2026-M2)
+    #[test]
+    fn blind_signing_enable_disable() {
+        let init = Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        };
+        let msg = Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa; 32]).unwrap());
+
+        let mut e = Engine::new(TestDriver::new());
+
+        e.set_blind_signing(true);
+        assert!(e.blind_signing_enabled());
+
+        e.update(&init).expect("Init transaction");
+        e.update(&msg).expect("Set message");
+        assert_eq!(e.state(), State::Pending);
+        assert_eq!(e.message(), Some(&[0xaa; 32][..]));
+
+        // The setting persists across transaction resets
+        e.set_blind_signing(false);
+        e.reset();
+        assert!(!e.blind_signing_enabled());
+
+        e.update(&init).expect("Init transaction");
+        assert_eq!(e.update(&msg), Err(Error::BlindSigningDisabled));
+
+        // Re-enable and retry within the same transaction
+        e.set_blind_signing(true);
+        e.reset();
+        e.update(&init).expect("Init transaction");
+        e.update(&msg).expect("Set message");
+        assert_eq!(e.state(), State::Pending);
+    }
+
+    /// Blind messages must be exactly 32 bytes (MOB-2026-L7)
+    #[test]
+    fn blind_message_length() {
+        let mut e = Engine::new(TestDriver::new());
+        e.set_blind_signing(true);
+
+        e.update(&Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        })
+        .expect("Init transaction");
+
+        for n in [0, 1, 31, 33, 64] {
+            let evt = Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa; 64][..n]).unwrap());
+            assert_eq!(e.update(&evt), Err(Error::InvalidLength), "length {n}");
+            assert_eq!(e.state(), State::BuildMemos(0));
+        }
+
+        let evt = Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa; 32]).unwrap());
+        e.update(&evt).expect("Set message");
+        assert_eq!(e.state(), State::Pending);
+    }
+
+    /// The summary flow does not depend on blind signing, including after a rejected blind request (MOB-2026-M2)
+    #[cfg(feature = "summary")]
+    #[test]
+    fn summary_flow_unaffected_by_blind_signing_disabled() {
+        let mut e = Engine::new(TestDriver::new());
+        assert!(!e.blind_signing_enabled());
+
+        let r = e
+            .update(&Event::TxInit {
+                account_index: 0,
+                num_rings: 1,
+            })
+            .expect("Init transaction");
+        let mut digest = match r {
+            Output::State { digest, .. } => digest,
+            _ => panic!("Unexpected response: {r:?}"),
+        };
+
+        // Rejected blind request, host falls back to the summary flow
+        let blind = Event::TxSetMessage(heapless::Vec::from_slice(&[0xaa; 32]).unwrap());
+        assert_eq!(e.update(&blind), Err(Error::BlindSigningDisabled));
+
+        let evt = Event::TxSummaryInit {
+            message: [0xbb; 32],
+            block_version: 3,
+            num_outputs: 1,
+            num_inputs: 1,
+        };
+        let r = e.update(&evt).expect("Init summary");
+
+        // Digest only covers accepted events
+        assert_eq!(r.digest(), Some(digest.update(&evt.hash().unwrap())));
+        assert_eq!(r.state(), Some(State::Summary(SummaryState::Init)));
     }
 
     /// A pending identity request cannot be replaced by the host (MOB-2026-H2, V-003)
@@ -1429,6 +1585,9 @@ mod test {
             Engine::init(e.as_mut_ptr(), drv, rng);
             e.assume_init()
         };
+
+        // Blind signing is required to set the message directly
+        engine.set_blind_signing(true);
 
         // Initialise new transaction
         let r = engine

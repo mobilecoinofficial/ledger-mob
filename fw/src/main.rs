@@ -244,7 +244,8 @@ fn handle_btn<RNG: CryptoRng>(
                     MenuState::Version => ui.state = UiState::AppInfo(AppInfo::new()),
                     MenuState::Settings => {
                         let fog_id = platform_get_fog_id();
-                        ui.state = UiState::Settings(Settings::new(fog_id))
+                        ui.state =
+                            UiState::Settings(Settings::new(fog_id, engine.blind_signing_enabled()))
                     }
                     MenuState::Exit => ledger_device_sdk::exit_app(0),
                     _ => (),
@@ -313,10 +314,17 @@ fn handle_btn<RNG: CryptoRng>(
             })
         }
         UiState::AppInfo(ref mut a) => a.update(btn),
-        UiState::Settings(ref mut a) => a.update(btn).map_exit(|fog_id| {
-            // Update fog id
-            platform_set_fog_id(fog_id);
-        }),
+        UiState::Settings(ref mut a) => {
+            // Update fog id on exit
+            let r = a.update(btn).map_exit(|fog_id| platform_set_fog_id(fog_id));
+
+            // Update blind signing (session-scoped, disabled on app start).
+            // Applied on every event rather than on exit, as the host can
+            // replace this page and the change must not be lost (MOB-2026-M2)
+            engine.set_blind_signing(a.blind_signing());
+
+            r
+        }
     };
 
     // Handle ui results
@@ -409,6 +417,7 @@ fn handle_apdu<RNG: CryptoRng>(
         (MobAppInfoReq::CLA, MobAppInfoReq::INS) => {
             let mut flags = app_flags();
             flags.set(MobAppFlags::UNLOCKED, engine.is_unlocked());
+            flags.set(MobAppFlags::BLIND_SIGNING, engine.blind_signing_enabled());
 
             let r = MobAppInfoResp::new(MOB_PROTO_VERSION, APP_NAME, APP_VERSION, flags);
             match r.encode(&mut comm.io_buffer) {

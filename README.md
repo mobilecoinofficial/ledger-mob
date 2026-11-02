@@ -120,8 +120,11 @@ To exercise all functionality on a physical nanosplus (from the `tests` director
 - `cargo run -- --target hid wallet-keys` to check root key derivation
 - `cargo run -- --target hid subaddress-keys` to check subaddress key derivation
 - `cargo run -- --target hid memo-sign` to check memo signing
-- `cargo run -- --target hid tx --input vectors/tx1.json` will execute a block version 2 transaction (no summary) on the attached ledger device
+- `cargo run -- --target hid tx --input vectors/tx1.json` will execute a block version 2 transaction (no summary) on the attached ledger device, this requires blind signing to be enabled in the app (`Settings` > `Blind signing`)
 - `cargo run -- --target hid tx --input vectors/tx3.json` will execute a block version >=3 transaction (with summary) on the attached ledger device
+
+The `mlsag` test also sets the message directly and requires blind signing to be enabled.
+Blind signing is disabled by default and resets to disabled each time the app is started.
 
 See `ledger-mob-tests --help` for more tests and configuration options.
 

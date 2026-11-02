@@ -17,30 +17,75 @@ use ledger_mob_core::{
 
 use super::{clear_screen, UiResult};
 
-/// [Settings] page, at the moment this only provides Fog configuration
+/// Settings entry indices, left / right move between entries and both
+/// buttons select the entry for editing (or exit for `ENTRY_BACK`). While
+/// editing, left / right cycle through the setting options and both buttons
+/// return to entry selection.
+const ENTRY_FOG: usize = 0;
+const ENTRY_BLIND: usize = 1;
+const ENTRY_BACK: usize = 2;
+
+/// [Settings] page, provides Fog configuration and the blind signing toggle
 #[derive(PartialEq, Clone, Debug)]
 pub struct Settings {
+    entry: usize,
+    editing: bool,
     fog_id_index: usize,
+    blind_signing: bool,
 }
 
 impl Settings {
-    pub fn new(fog_id: FogId) -> Self {
+    pub fn new(fog_id: FogId, blind_signing: bool) -> Self {
         let fog_id_index = fog_id as usize;
-        Self { fog_id_index }
+        Self {
+            entry: ENTRY_FOG,
+            editing: false,
+            fog_id_index,
+            blind_signing,
+        }
     }
 
-    pub fn update(&mut self, btn: &ButtonEvent) -> UiResult<FogId> {
-        match btn {
-            // Exit on both buttons pressed/released
-            ButtonEvent::BothButtonsRelease => UiResult::Exit(FOG_IDS[self.fog_id_index]),
+    /// Displayed blind signing setting
+    pub fn blind_signing(&self) -> bool {
+        self.blind_signing
+    }
 
-            // Otherwise move through fogs
-            ButtonEvent::LeftButtonRelease if self.fog_id_index > 0 => {
-                self.fog_id_index -= 1;
+    /// Handle button events, returning the selected fog ID on exit.
+    /// Blind signing changes apply immediately, see [Settings::blind_signing]
+    pub fn update(&mut self, btn: &ButtonEvent) -> UiResult<FogId> {
+        match (btn, self.editing, self.entry) {
+            // Both buttons exit on the back entry
+            (ButtonEvent::BothButtonsRelease, _, ENTRY_BACK) => {
+                UiResult::Exit(FOG_IDS[self.fog_id_index])
+            }
+
+            // Both buttons select a setting for editing, or return to selection
+            (ButtonEvent::BothButtonsRelease, editing, _) => {
+                self.editing = !editing;
                 UiResult::Update
             }
-            ButtonEvent::RightButtonRelease if self.fog_id_index < FOG_IDS.len() - 1 => {
-                self.fog_id_index += 1;
+
+            // While editing, left / right cycle through setting options
+            (ButtonEvent::LeftButtonRelease, true, ENTRY_FOG) => {
+                self.fog_id_index = (self.fog_id_index + FOG_IDS.len() - 1) % FOG_IDS.len();
+                UiResult::Update
+            }
+            (ButtonEvent::RightButtonRelease, true, ENTRY_FOG) => {
+                self.fog_id_index = (self.fog_id_index + 1) % FOG_IDS.len();
+                UiResult::Update
+            }
+            (ButtonEvent::LeftButtonRelease | ButtonEvent::RightButtonRelease, true, _) => {
+                self.blind_signing = !self.blind_signing;
+                UiResult::Update
+            }
+
+            // Otherwise move through entries
+            (ButtonEvent::LeftButtonRelease, false, _) if self.entry > ENTRY_FOG => {
+                self.entry -= 1;
+                UiResult::Update
+            }
+            (ButtonEvent::RightButtonRelease, false, _) if self.entry < ENTRY_BACK => {
+                self.entry += 1;
                 UiResult::Update
             }
 
@@ -53,21 +98,48 @@ impl Settings {
         // Clear screen
         clear_screen();
 
-        // Show arrows
-        if self.fog_id_index > 0 {
+        if self.editing {
+            // Options wrap, so always show both arrows
             LEFT_ARROW.shift_v(0).display();
-        }
-        if self.fog_id_index < FOG_IDS.len() - 1 {
             RIGHT_ARROW.shift_v(0).display();
+        } else {
+            // Show entry navigation arrows
+            if self.entry > ENTRY_FOG {
+                LEFT_ARROW.shift_v(0).display();
+            }
+            if self.entry < ENTRY_BACK {
+                RIGHT_ARROW.shift_v(0).display();
+            }
+
+            // Show down icon on changeable settings
+            if self.entry != ENTRY_BACK {
+                DOWN_ARROW.shift_h(-60).shift_v(24).display();
+            }
         }
 
-        // Resolve index to fog ID and string
-        let fog = FOG_IDS[self.fog_id_index];
-        let name = fog_name(fog);
+        // Display current entry
+        match self.entry {
+            ENTRY_FOG => {
+                // Resolve index to fog ID and string
+                let name = fog_name(FOG_IDS[self.fog_id_index]);
 
-        // Display current selection
-        "Fog ID".place(Location::Custom(8), Layout::Centered, true);
-        name.place(Location::Custom(26), Layout::Centered, false);
+                "Fog ID".place(Location::Custom(8), Layout::Centered, true);
+                name.place(Location::Custom(26), Layout::Centered, false);
+            }
+            ENTRY_BLIND => {
+                let state = if self.blind_signing {
+                    "Enabled"
+                } else {
+                    "Disabled"
+                };
+
+                "Blind signing".place(Location::Custom(8), Layout::Centered, true);
+                state.place(Location::Custom(26), Layout::Centered, false);
+            }
+            _ => {
+                "Back".place(Location::Middle, Layout::Centered, true);
+            }
+        }
 
         // Update screen
         screen_util::screen_update();

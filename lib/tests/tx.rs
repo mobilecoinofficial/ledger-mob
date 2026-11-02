@@ -6,17 +6,19 @@ use mc_core::slip10::Mnemonic;
 
 use ledger_lib::Device;
 use ledger_mob_apdu::{
+    app_info::{AppFlags, AppInfoReq, AppInfoResp},
     state::TxState,
     tx::{TxComplete, TxInfo, TxInfoReq, TxInit},
+    wallet_keys::{WalletKeyReq, WalletKeyResp},
 };
 use ledger_mob_tests::transaction::{
-    refuses_pending_approval, retry_after_timeout, test, test_with_memos, TransactionExpectation,
-    TRANSACTIONS,
+    blind_signing_retry, refuses_pending_approval, retry_after_timeout, test, test_with_memos,
+    TransactionExpectation, TRANSACTIONS,
 };
 use ledger_sim::*;
 
 mod helpers;
-use helpers::{approve_wallet_sync, setup};
+use helpers::{approve_wallet_sync, enable_blind_signing, press_until, setup};
 
 async fn tx<'a>(v: &TransactionExpectation<'a>, n: usize) -> anyhow::Result<()> {
     // Generate mnemonic
@@ -27,6 +29,9 @@ async fn tx<'a>(v: &TransactionExpectation<'a>, n: usize) -> anyhow::Result<()> 
 
     // Setup simulator
     let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Blind signing is disabled by default, enable via settings
+    enable_blind_signing(&s).await;
 
     // Run transaction signing test
     test(t, || approve_tx(&s, n, BUTTONS_BLIND), v).await?;
@@ -180,8 +185,79 @@ async fn tx_init_refuses_pending_approval() -> anyhow::Result<()> {
     // Setup simulator
     let (d, s, t) = setup(None).await;
 
+    // Blind signing is disabled by default, enable via settings
+    enable_blind_signing(&s).await;
+
     // Run pending approval test
     refuses_pending_approval(t, || approve_tx(&s, 10, BUTTONS_BLIND)).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check blind signing is disabled by default, and can be enabled then
+/// retried within a transaction (MOB-2026-M2)
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_blind_signing_retry() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, mut t) = setup(None).await;
+
+    // Check the app reports blind signing as disabled
+    let mut buff = [0u8; 256];
+    let info = t
+        .request::<AppInfoResp>(AppInfoReq {}, &mut buff, Duration::from_secs(1))
+        .await?;
+    assert!(!info.flags.contains(AppFlags::BLIND_SIGNING));
+
+    // Run rejection and retry test
+    blind_signing_retry(
+        t,
+        || enable_blind_signing(&s),
+        || approve_tx(&s, 12, BUTTONS_BLIND),
+    )
+    .await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check disabling blind signing applies immediately, and is not lost if the
+/// host replaces the settings page before the user exits this (MOB-2026-M2)
+#[tokio::test(flavor = "multi_thread")]
+async fn blind_signing_disable_interrupted() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, mut t) = setup(None).await;
+    let mut buff = [0u8; 256];
+    let timeout = Duration::from_secs(1);
+
+    enable_blind_signing(&s).await;
+    let info = t
+        .request::<AppInfoResp>(AppInfoReq {}, &mut buff, timeout)
+        .await?;
+    assert!(info.flags.contains(AppFlags::BLIND_SIGNING));
+
+    // Return to the settings page and disable blind signing, without exiting
+    press_until(&s, Button::Right, "Settings").await;
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    press_until(&s, Button::Right, "Blind signing").await;
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    press_until(&s, Button::Right, "Disabled").await;
+
+    // Replace the settings page with a key request
+    let _ = t
+        .request::<WalletKeyResp>(WalletKeyReq::new(0), &mut buff, timeout)
+        .await;
+    press_until(&s, Button::Left, "Sync Wallet?").await;
+
+    // Blind signing must remain disabled
+    let info = t
+        .request::<AppInfoResp>(AppInfoReq {}, &mut buff, timeout)
+        .await?;
+    assert!(!info.flags.contains(AppFlags::BLIND_SIGNING));
 
     // Exit simulator
     d.exit(s).await?;

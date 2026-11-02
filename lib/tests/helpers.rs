@@ -187,6 +187,65 @@ pub async fn approve_wallet_sync(h: &GenericHandle) {
     }
 }
 
+/// Enable blind signing via the app settings menu, required for tests that
+/// set the transaction message directly (`TxSetMessage`) as the app rejects
+/// these by default.
+///
+/// The menu position depends on prior button presses (the first press in
+/// [setup] may or may not have moved the menu) so navigation is driven by
+/// the text on screen rather than by a fixed button sequence.
+#[allow(unused)]
+pub async fn enable_blind_signing(h: &GenericHandle) {
+    debug!("UI: Enable blind signing");
+
+    // Move right through the main menu to settings, and enter
+    press_until(h, Button::Right, "Settings").await;
+    h.button(Button::Both, Action::PressAndRelease)
+        .await
+        .unwrap();
+
+    // Move right to the blind signing entry, and toggle if not already enabled
+    // (both buttons enter edit mode, right flips the value, both buttons exit)
+    press_until(h, Button::Right, "Blind signing").await;
+    if !screen_contains(h, "Enabled").await {
+        for b in [Button::Both, Button::Right, Button::Both] {
+            h.button(b, Action::PressAndRelease).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    assert!(
+        screen_contains(h, "Enabled").await,
+        "blind signing not enabled"
+    );
+
+    // Move right to the back entry, and exit to the main menu
+    press_until(h, Button::Right, "Back").await;
+    h.button(Button::Both, Action::PressAndRelease)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// Check whether the current screen contains the provided text
+async fn screen_contains(h: &GenericHandle, text: &str) -> bool {
+    let events = h.events(EventFilter::CurrentScreen).await.unwrap();
+    events.iter().any(|e| e.text.contains(text))
+}
+
+/// Press a button until the provided text is shown on screen
+pub async fn press_until(h: &GenericHandle, b: Button, text: &str) {
+    for _ in 0..10 {
+        if screen_contains(h, text).await {
+            return;
+        }
+
+        h.button(b, Action::PressAndRelease).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    panic!("Failed to navigate to '{text}'");
+}
+
 /// Run transaction approval UI where required for tests
 // TODO: this will change with TxSummary support
 #[allow(unused)]
