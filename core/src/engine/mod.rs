@@ -237,6 +237,13 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                     return Err(Error::InvalidLength);
                 }
             }
+            // Memo HMACs are an authenticated-sender oracle, so require the same user approval as
+            // key requests (MOB-2026-M3). Checked prior to the digest update so a rejected request
+            // does not desynchronise the digest from the host, which retries after unlock.
+            #[cfg(feature = "memo")]
+            (State::BuildMemos(_), Event::TxSignMemo { .. }) if !self.unlocked => {
+                return Err(Error::ApprovalPending)
+            }
             _ => (),
         }
 
@@ -426,12 +433,10 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                     kind,
                     payload,
                 },
-            ) => {
+                // Reject memo signing if the engine is locked (MOB-2026-M3)
+            ) if self.is_unlocked() => {
                 // NOTE: these must be signed prior to the summary construction,
                 // so must be allowed prior to transaction approval.
-                // this has been deemed non-critical as signed memos are not
-                // _useable_ until included in a transaction (and the device
-                // must already be unlocked to be interactive).
 
                 // Perform memo signing
                 let r = self.memo_sign(
@@ -1636,6 +1641,82 @@ mod test {
             })
             .unwrap();
         assert!(matches!(r, Output::SubaddressKeys { .. }));
+    }
+
+    /// Build a memo signing event with random keys
+    #[cfg(feature = "memo")]
+    fn memo_event() -> Event {
+        let public = || RistrettoPublic::from(&RistrettoPrivate::from_random(&mut rand::rng()));
+
+        Event::TxSignMemo {
+            subaddress_index: 0,
+            tx_public_key: public().into(),
+            receiver_view_public: public().into(),
+            kind: [0x01, 0x00],
+            payload: [0xaa; 48],
+        }
+    }
+
+    /// Check memo signing requires an unlocked engine (MOB-2026-M3)
+    #[cfg(feature = "memo")]
+    #[test]
+    fn memo_sign_requires_unlock() {
+        let mut e = Engine::new(TestDriver::new());
+        e.update(&Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        })
+        .expect("Init transaction");
+        assert_eq!(e.state(), State::BuildMemos(0));
+
+        // Locked, return pending message
+        let evt = memo_event();
+        assert_eq!(e.update(&evt), Err(Error::ApprovalPending));
+        assert_eq!(e.state(), State::BuildMemos(0));
+
+        // Unlock engine
+        e.unlock();
+
+        // Unlocked, return HMAC and count memo
+        let r = e.update(&evt).unwrap();
+        assert!(matches!(r, Output::MemoHmac { .. }));
+        assert_eq!(e.state(), State::BuildMemos(1));
+
+        // Locking the engine again blocks further memos
+        e.lock();
+        assert_eq!(e.update(&memo_event()), Err(Error::ApprovalPending));
+        assert_eq!(e.state(), State::BuildMemos(1));
+    }
+
+    /// Check a rejected memo request does not alter the transaction digest,
+    /// so the host can retry the same request after approval (MOB-2026-M3)
+    #[cfg(feature = "memo")]
+    #[test]
+    fn memo_sign_locked_preserves_digest() {
+        let mut e = Engine::new(TestDriver::new());
+        e.update(&Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        })
+        .expect("Init transaction");
+
+        let mut expected = e.digest().clone();
+        let evt = memo_event();
+
+        // Rejected requests leave the digest unchanged, however many are sent
+        for _ in 0..3 {
+            assert_eq!(e.update(&evt), Err(Error::ApprovalPending));
+            assert_eq!(e.digest(), &expected);
+        }
+
+        // The retried request is applied exactly once
+        e.unlock();
+        let r = e.update(&evt).unwrap();
+        let Output::MemoHmac { digest, .. } = r else {
+            panic!("Unexpected response: {r:?}");
+        };
+        assert_eq!(&digest, expected.update(&evt.hash().unwrap()));
+        assert_eq!(e.digest(), &expected);
     }
 
     use mc_util_test_helper::{RngType, SeedableRng};

@@ -21,7 +21,39 @@ async fn memo_hmac() -> anyhow::Result<()> {
     let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
 
     // Run memo signing test
-    memo::hmac(t, mnemonic, 11).await?;
+    memo::hmac(t, || approve_wallet_sync(&s), mnemonic, 11).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memo_requires_approval() -> anyhow::Result<()> {
+    // Generate mnemonic
+    let mnemonic = Mnemonic::from_phrase(MNEMONIC)?;
+    let seed = mnemonic.to_seed("");
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Run memo approval test
+    memo::requires_approval(t, || approve_wallet_sync(&s)).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memo_waits_for_approval() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, t) = setup(None).await;
+
+    // Run memo approval wait test
+    memo::waits_for_approval(t, || approve_wallet_sync(&s)).await?;
 
     // Exit simulator
     d.exit(s).await?;

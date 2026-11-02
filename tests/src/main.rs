@@ -163,7 +163,7 @@ where
         Tests::SubaddressKeys { n } => {
             subaddress::test(target, || async {}, opts.mnemonic, n).await?
         }
-        Tests::MemoSign => memo::hmac(target, opts.mnemonic, 0).await?,
+        Tests::MemoSign => memo::hmac(target, || async {}, opts.mnemonic, 0).await?,
         Tests::Mlsag { ring_size } => {
             mlsag::test(target, || async {}, opts.mnemonic, ring_size).await?
         }

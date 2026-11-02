@@ -4,9 +4,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ledger_proto::{ApduBase, ApduReq};
+use ledger_proto::{ApduBase, ApduReq, ApduStatic, Encode};
 use log::{debug, trace};
 
+use ledger_mob_core::apdu::{
+    app_info::AppFlags,
+    prelude::{AppInfoReq, AppInfoResp},
+};
 use ledger_mob_core::engine::{DefaultRng, Driver, Engine, Error, Event};
 use mc_core::slip10::Slip10Key;
 
@@ -70,6 +74,20 @@ impl ledger_lib::Device for TestEngine {
         );
 
         trace!("encoded: {:02x?}", &buff[..n]);
+
+        // Handle app info requests, these are answered by the firmware
+        if h.ins == AppInfoReq::INS {
+            let mut flags = AppFlags::empty();
+            flags.set(
+                AppFlags::UNLOCKED,
+                self.engine.lock().unwrap().is_unlocked(),
+            );
+            let info = AppInfoResp::new(1, "TEST", "0.0.0", flags);
+
+            let n = info.encode(buff).unwrap();
+            let (a, _) = RESP::decode(&buff[..n]).unwrap();
+            return Ok(a);
+        }
 
         // Decode APDU to event
         let evt = match Event::parse(h.ins, &buff[..n]) {

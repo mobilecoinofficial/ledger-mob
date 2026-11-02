@@ -7,7 +7,7 @@
 use futures::executor::block_on;
 use ledger_lib::Device;
 use ledger_mob_apdu::{
-    state::{Digest, TxState},
+    state::TxState,
     tx::{TxMemoSig, TxMemoSign},
 };
 
@@ -16,6 +16,8 @@ use mc_core::{
     keys::{SubaddressViewPublic, TxOutPublic},
 };
 use mc_transaction_signer::traits::MemoHmacSigner;
+
+use crate::handle::{is_approval_required, wait_unlocked};
 
 use super::{check_digest, check_state, Error, TransactionHandle};
 
@@ -56,6 +58,9 @@ impl<T: Device> TransactionHandle<T> {
     /// See [MemoHmacSigner] and
     /// [DeviceMemoSigner][super::DeviceMemoSigner] for the public blocking
     /// APIs.
+    ///
+    /// If the device is locked this waits for the user to approve wallet sync,
+    /// and so MUST be called from a tokio context.
     pub async fn memo_sign(
         &self,
         sender_subaddress_index: u64,
@@ -64,13 +69,12 @@ impl<T: Device> TransactionHandle<T> {
         memo_type: &[u8; 2],
         memo_data_sans_hmac: &[u8; 48],
     ) -> Result<[u8; 16], Error> {
-        let mut buff = [0u8; 256];
+        let mut buff_a = [0u8; 256];
+        let mut buff_b = [0u8; 256];
 
         // TODO: device state has tx_out_private_key,
         // other memo keys recoverable from target_subaddress,
         // though this doesn't match proposed API?
-
-        let mut t = self.t.lock().await;
 
         // TODO: check transaction / engine state is correct for memo signing
 
@@ -83,24 +87,46 @@ impl<T: Device> TransactionHandle<T> {
             *memo_data_sans_hmac,
         );
 
-        // Update transaction digest
-        let digest = {
-            let mut state = self.state.borrow_mut();
-            Digest::update(&mut state.digest, &tx_memo_sign.hash()).clone()
-        };
+        // Compute updated transaction digest, this is only committed once the
+        // device has accepted the request as the device does not update it for
+        // requests deferred pending user approval.
+        let mut digest = self.state.borrow().digest.clone();
+        digest.update(&tx_memo_sign.hash());
 
-        // Execute memo signing
-        let r = t
-            .request::<TxMemoSig>(tx_memo_sign, &mut buff, self.info.request_timeout)
-            .await?;
+        // Execute memo signing, the device requires the user to approve
+        // wallet sync prior to signing memos (MOB-2026-M3)
+        // NOTE: only deferred requests are re-issued, following any other error
+        // (eg. a timeout) the device may have already signed this memo.
+        let request_timeout = self.info.request_timeout;
+        let r = self
+            .t
+            .lock()
+            .await
+            .request::<TxMemoSig>(tx_memo_sign.clone(), &mut buff_a, request_timeout)
+            .await
+            .map_err(Error::from);
+        let r = match r {
+            Ok(v) => v,
+            Err(e) if is_approval_required(&e) => {
+                wait_unlocked(&self.t, request_timeout, self.info.user_timeout).await?;
+
+                self.t
+                    .lock()
+                    .await
+                    .request::<TxMemoSig>(tx_memo_sign, &mut buff_b, request_timeout)
+                    .await?
+            }
+            Err(e) => return Err(e),
+        };
 
         // Check state and expected digest
         check_state(r.state, TxState::SignMemos)?;
         check_digest(&r.digest, &digest)?;
 
-        // Update submitted memo count
+        // Update transaction digest and submitted memo count
         {
             let mut state = self.state.borrow_mut();
+            state.digest = digest;
             state.memo_count += 1;
         }
 

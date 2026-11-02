@@ -17,7 +17,7 @@ use super::UiResult;
 
 /// Wallet sync approval element
 ///
-/// Used for user-confirmation of wallet syncing (view key and key image requests)
+/// Used for user-confirmation of wallet syncing (view key, key image, and memo signing requests)
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct SyncApprover {
     state: ApproverState,
@@ -89,8 +89,8 @@ impl SyncApprover {
                 "Sync Wallet?".place(Location::Custom(8), Layout::Centered, true);
                 let lines = [
                     "Allow the connected",
-                    "application to retrieve",
-                    "account balances",
+                    "app to view balances",
+                    "and sign memos",
                 ];
 
                 for (i, l) in lines.iter().enumerate() {

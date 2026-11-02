@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use ed25519_dalek::VerifyingKey;
 use ledger_lib::Device;
-use ledger_proto::{ApduBase, ApduReq};
+use ledger_proto::{ApduBase, ApduReq, StatusCode};
 use log::debug;
 use tokio::sync::Mutex;
 
@@ -184,23 +184,7 @@ impl<T: Device + Send> DeviceHandle<T> {
         };
 
         // Poll on app unlock state
-        for i in 0..self.user_timeout_s {
-            match self.app_info().await {
-                Ok(info) if info.flags.contains(AppFlags::UNLOCKED) => break,
-                Ok(_) => (),
-                // The device refuses commands while the approval screen is
-                // displayed, this means we are still waiting on the user.
-                Err(e) if is_command_not_accepted(&e) => (),
-                Err(e) => return Err(e),
-            }
-
-            if i == self.user_timeout_s - 1 {
-                return Err(Error::UserTimeout);
-            }
-
-            debug!("Waiting for user approval: {}s", i);
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        }
+        wait_unlocked(&self.t, self.request_timeout(), self.user_timeout()).await?;
 
         // Re-issue request
         let resp = self
@@ -458,6 +442,64 @@ impl<T: Device + Send> Device for DeviceHandle<T> {
     }
 }
 
+/// Poll the device until the user approves wallet sync (unlocking the app),
+/// returning [Error::UserTimeout] if this does not occur within `user_timeout`.
+///
+/// The device is only locked for the duration of each request, so other
+/// handles are not blocked while waiting on the user.
+pub(crate) async fn wait_unlocked<T: Device>(
+    t: &Mutex<T>,
+    request_timeout: Duration,
+    user_timeout: Duration,
+) -> Result<(), Error> {
+    let mut buff = [0u8; 256];
+    let attempts = user_timeout.as_secs().max(1);
+
+    for i in 0..attempts {
+        let r = t
+            .lock()
+            .await
+            .request::<AppInfoResp>(AppInfoReq {}, &mut buff, request_timeout)
+            .await
+            .map(|info| info.flags.contains(AppFlags::UNLOCKED))
+            .map_err(Error::from);
+
+        match r {
+            Ok(true) => return Ok(()),
+            Ok(false) => (),
+            // The device refuses commands while the approval screen is
+            // displayed, this means we are still waiting on the user.
+            Err(e) if is_command_not_accepted(&e) => (),
+            Err(e) => return Err(e),
+        }
+
+        if i + 1 < attempts {
+            debug!("Waiting for user approval: {}s", i);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    Err(Error::UserTimeout)
+}
+
+/// Status word returned by the app for requests that require user approval
+/// (`0x6d00 | ledger_mob_core::engine::Error::ApprovalPending`)
+const SW_APPROVAL_PENDING: (u8, u8) = (0x6d, 0x0c);
+
+/// Check whether an error is the device deferring a request pending user
+/// approval, in which case this has not been executed and may be re-issued.
+pub(crate) fn is_approval_required(e: &Error) -> bool {
+    match e {
+        // Empty (success) response when the approval screen is first displayed
+        Error::Transport(ledger_lib::Error::Status(StatusCode::Ok)) => true,
+        // Engine error where the approval screen is already displayed
+        Error::Transport(ledger_lib::Error::UnknownStatus(a, b)) => {
+            (*a, *b) == SW_APPROVAL_PENDING || is_command_not_accepted(e)
+        }
+        _ => false,
+    }
+}
+
 /// Status word returned by the device for a command received while it is busy
 /// with another one, for example while an approval screen is displayed.
 const SW_COMMAND_NOT_ACCEPTED: (u8, u8) = (0x69, 0x01);
@@ -484,5 +526,24 @@ mod tests {
         let other = Error::Transport(ledger_lib::Error::UnknownStatus(0x6d, 0x0c));
         assert!(!is_command_not_accepted(&other));
         assert!(!is_command_not_accepted(&Error::UserTimeout));
+    }
+
+    #[test]
+    fn approval_required_is_detected() {
+        for e in [
+            ledger_lib::Error::Status(StatusCode::Ok),
+            ledger_lib::Error::UnknownStatus(0x6d, 0x0c),
+            ledger_lib::Error::UnknownStatus(0x69, 0x01),
+        ] {
+            assert!(is_approval_required(&Error::Transport(e)));
+        }
+
+        // The request may have been executed, or failed for another reason
+        for e in [
+            ledger_lib::Error::Timeout,
+            ledger_lib::Error::UnknownStatus(0x6d, 0x01),
+        ] {
+            assert!(!is_approval_required(&Error::Transport(e)));
+        }
     }
 }

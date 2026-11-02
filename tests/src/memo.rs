@@ -31,9 +31,15 @@ use ledger_mob::{tx::DeviceMemoSigner, DeviceHandle, Error};
 use ledger_mob_apdu::{state::TxState, tx::*};
 
 /// Test memo HMAC signing and verification
-pub async fn hmac<T>(mut t: T, mnemonic: Mnemonic, _ring_size: usize) -> anyhow::Result<()>
+pub async fn hmac<T, F>(
+    t: T,
+    approve: impl Fn() -> F,
+    mnemonic: Mnemonic,
+    _ring_size: usize,
+) -> anyhow::Result<()>
 where
-    T: Device,
+    T: Device + Send,
+    F: Future<Output = ()>,
 {
     let mut buff = [0u8; 256];
 
@@ -46,6 +52,21 @@ where
     let sender_subaddr = account.subaddress(DEFAULT_SUBADDRESS_INDEX);
 
     info!("MEMO sign test start");
+
+    let mut t = DeviceHandle::from(t);
+
+    // Memo signing requires the app to be unlocked by wallet sync approval
+    // (MOB-2026-M3), as clients do prior to building a transaction
+    if t.account_keys(0).await.is_err() {
+        // Set approved
+        approve().await;
+
+        // Retry request (for some reason the simulator fails the first
+        // time this is re-requested, though the device does not..?)
+        let _ = t.account_keys(0).await;
+
+        t.account_keys(0).await?;
+    }
 
     // Setup fake transaction and target
     let onetime_private_key = RistrettoPrivate::from_random(&mut rand::rng());
@@ -266,6 +287,130 @@ where
         )),
         "memo validated against the wrong tx out"
     );
+
+    Ok(())
+}
+
+/// Test memo signing is refused until the user approves wallet sync, and the
+/// refused request does not alter the transaction digest (MOB-2026-M3)
+///
+/// Note: this requires a locked app, and the `approve` function to approve wallet sync
+pub async fn requires_approval<T, F>(mut t: T, approve: impl Fn() -> F) -> anyhow::Result<()>
+where
+    T: Device,
+    F: Future<Output = ()>,
+{
+    let mut buff = [0u8; 256];
+
+    // Setup fake transaction and target
+    let onetime_private_key = RistrettoPrivate::from_random(&mut rand::rng());
+
+    let target = Account::new(
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+    );
+    let target_subaddr = target.subaddress(10);
+
+    let tx_out_public_key = create_tx_out_public_key(
+        &onetime_private_key,
+        target_subaddr.spend_public_key().as_ref(),
+    );
+
+    // Initialise transaction (does not require approval)
+    let init = t
+        .request::<TxInfo>(TxInit::new(0, 1), &mut buff, Duration::from_secs(1))
+        .await?;
+
+    let tx_memo_sign = TxMemoSign::new(
+        DEFAULT_SUBADDRESS_INDEX,
+        tx_out_public_key.into(),
+        target_subaddr.view_public_key(),
+        [0, 1],
+        [0xaa; 48],
+    );
+
+    // Memo signing is refused while the app is locked
+    let r = t
+        .request::<TxMemoSig>(tx_memo_sign.clone(), &mut buff, Duration::from_secs(1))
+        .await;
+    assert!(r.is_err(), "memo signed without approval: {r:?}");
+
+    // Approve wallet sync
+    approve().await;
+
+    // Retry until signed (the simulator may fail the first re-request)
+    let mut sig = None;
+    for _ in 0..10 {
+        match t
+            .request::<TxMemoSig>(tx_memo_sign.clone(), &mut buff, Duration::from_secs(1))
+            .await
+        {
+            Ok(v) => {
+                sig = Some(v);
+                break;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    }
+    let sig = sig.expect("memo not signed after approval");
+
+    // Check refused requests did not alter the digest, the memo is applied once
+    let mut expected = init.digest.clone();
+    expected.update(&tx_memo_sign.hash());
+    assert_eq!(sig.digest, expected);
+
+    Ok(())
+}
+
+/// Test memo signing on a locked device waits for the user to approve wallet
+/// sync, and stays in sync with the device afterwards (MOB-2026-M3)
+///
+/// Note: this requires a locked app, and the `approve` function to approve wallet sync
+pub async fn waits_for_approval<T, F>(t: T, approve: impl Fn() -> F) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let mut d = DeviceHandle::from(t);
+    let tx = d.transaction_handle(0, 1, 1, 10).await?;
+
+    let target = Account::new(
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+    )
+    .subaddress(10);
+    let tx_out_public_key = create_tx_out_public_key(
+        &RistrettoPrivate::from_random(&mut rand::rng()),
+        target.spend_public_key().as_ref(),
+    )
+    .into();
+    let view_public = target.view_public_key();
+    let sign = || {
+        tx.memo_sign(
+            DEFAULT_SUBADDRESS_INDEX,
+            &tx_out_public_key,
+            &view_public,
+            &[0, 1],
+            &[0xaa; 48],
+        )
+    };
+
+    // Approve once the signing request is waiting on the user
+    let (first, _) = tokio::join!(sign(), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        // Other handles must not be blocked while this is pending
+        tokio::time::timeout(Duration::from_millis(400), d.app_info())
+            .await
+            .expect("device blocked while waiting for approval")
+            .expect("app info request failed");
+
+        approve().await;
+    });
+    let first = first?;
+
+    // Sign again without approval, checking the digest is still in sync
+    assert_eq!(first, sign().await?);
 
     Ok(())
 }
