@@ -97,6 +97,12 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
 
     /// out-pointer based init to avoid stack allocation
     /// see: https://doc.rust-lang.org/core/mem/union.MaybeUninit.html#out-pointers
+    ///
+    /// # Safety
+    ///
+    /// `p` must be valid for writes of `Self`. On `Ok` `*p` has been written. On
+    /// `Err` `*p` MUST be left untouched (uninitialised): the caller does not
+    /// drop it, so all validation must complete before the write.
     // TODO: per-field init might improve headroom _if_ we continue to require this
     #[cfg_attr(feature = "noinline", inline(never))]
     pub unsafe fn init(
@@ -399,7 +405,6 @@ mod test {
     use core::mem::MaybeUninit;
     use core::str::FromStr;
 
-    use log::*;
     use mc_core::consts::CHANGE_SUBADDRESS_INDEX;
     use mc_core::{keys::Key, subaddress::Subaddress};
     use mc_transaction_summary::verify_tx_summary;
@@ -409,6 +414,7 @@ mod test {
     use super::*;
 
     #[test]
+    #[cfg_attr(miri, ignore = "Ignored by default due to excessive run time")]
     fn tx_summary() {
         let _ = simplelog::TermLogger::init(
             log::LevelFilter::Debug,
@@ -423,7 +429,7 @@ mod test {
 
         // Fetch signing information
         #[cfg(feature = "log")]
-        debug!("Fetching signing data");
+        log::debug!("Fetching signing data");
         let (signing_data, summary, unblinding, digest) =
             req.get_signing_data(&mut rand::rng()).unwrap();
 
