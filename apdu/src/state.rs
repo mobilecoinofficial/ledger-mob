@@ -6,7 +6,7 @@
 use encdec::{DecodeOwned, Encode};
 use ledger_proto::ApduError;
 use num_enum::TryFromPrimitive;
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 use sha2::{Digest as _, Sha512_256};
 use strum::{Display, EnumIter, EnumString, EnumVariantNames};
 
@@ -89,7 +89,7 @@ impl Digest {
 
     /// Reset state digest from random seed
     #[inline(never)]
-    pub fn from_random<R: RngCore + CryptoRng>(rng: &mut R) -> Self {
+    pub fn from_random<R: CryptoRng>(rng: &mut R) -> Self {
         let mut b = [0u8; 32];
         rng.fill_bytes(&mut b);
 

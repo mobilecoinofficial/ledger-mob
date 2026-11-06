@@ -105,7 +105,7 @@ impl SubaddressKeyResp {
 #[cfg(test)]
 mod test {
     use mc_crypto_keys::RistrettoPrivate;
-    use rand::{random, rngs::OsRng};
+    use rand::random;
 
     use mc_core::keys::{SubaddressSpendPrivate, SubaddressSpendPublic, SubaddressViewPrivate};
     use mc_util_from_random::FromRandom;
@@ -123,8 +123,10 @@ mod test {
 
     #[test]
     fn subaddress_keys_ans_apdu() {
-        let view_private = SubaddressViewPrivate::from(RistrettoPrivate::from_random(&mut OsRng));
-        let spend_private = SubaddressSpendPrivate::from(RistrettoPrivate::from_random(&mut OsRng));
+        let view_private =
+            SubaddressViewPrivate::from(RistrettoPrivate::from_random(&mut rand::rng()));
+        let spend_private =
+            SubaddressSpendPrivate::from(RistrettoPrivate::from_random(&mut rand::rng()));
 
         let apdu = SubaddressKeyResp::new(
             random(),

@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use bip39::{Language, Mnemonic, Seed};
 use curve25519_dalek::scalar::Scalar;
 use log::info;
+use mc_core::slip10::Mnemonic;
 use serde::{Deserialize, Serialize};
 
 use mc_core::keys::*;
@@ -22,14 +22,14 @@ const MNEMONIC: &str = "duck deal pretty pen thunder economy wide common goose f
 #[tokio::test(flavor = "multi_thread")]
 async fn mob_wallet_keys() -> anyhow::Result<()> {
     // Generate random mnemonic
-    let mnemonic = Mnemonic::from_phrase(MNEMONIC, Language::English)?;
-    let seed = Seed::new(&mnemonic, "");
+    let mnemonic = Mnemonic::from_phrase(MNEMONIC)?;
+    let seed = mnemonic.to_seed("");
 
     info!("using mnemonic: '{}'", mnemonic.phrase());
-    info!("seed: '{}'", STANDARD.encode(&seed));
+    info!("seed: '{}'", STANDARD.encode(seed));
 
     // Setup simulator
-    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(&seed)))).await;
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
 
     // Test wallet key generation
     wallet::test(t, || approve_wallet_sync(&s), mnemonic).await?;
@@ -106,13 +106,13 @@ async fn get_account_keys(mut t: impl Device, index: u32) -> anyhow::Result<Wall
 async fn mob_mnemonic_derive(wallets: &[Wallet]) -> anyhow::Result<()> {
     for w in wallets {
         // Load in mnemonic
-        let mnemonic = Mnemonic::from_phrase(&w.phrase, Language::English)?;
-        let seed = Seed::new(&mnemonic, "");
+        let mnemonic = Mnemonic::from_phrase(&w.phrase)?;
+        let seed = mnemonic.to_seed("");
         info!("using mnemonic: '{}'", mnemonic.phrase());
-        info!("seed: '{}'", STANDARD.encode(&seed));
+        info!("seed: '{}'", STANDARD.encode(seed));
 
         // Setup simulator
-        let (d, s, mut t) = setup(Some(format!("hex:{}", hex::encode(&seed)))).await;
+        let (d, s, mut t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
 
         // Fetch wallet keys from device
         let r = match get_account_keys(&mut t, w.account_index).await {

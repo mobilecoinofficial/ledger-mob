@@ -730,7 +730,6 @@ mod test {
     use mc_crypto_keys::{RistrettoPrivate, RistrettoPublic};
     use mc_util_from_random::FromRandom;
     use rand::random;
-    use rand_core::OsRng;
 
     use super::*;
     use crate::test::encode_decode_apdu;
@@ -750,9 +749,9 @@ mod test {
 
     #[test]
     fn tx_summary_add_tx_out() {
-        let commitment = RistrettoPoint::random(&mut OsRng {});
-        let public_key = RistrettoPublic::from_random(&mut OsRng {});
-        let target_key = RistrettoPublic::from_random(&mut OsRng {});
+        let commitment = RistrettoPoint::random(&mut rand::rng());
+        let public_key = RistrettoPublic::from_random(&mut rand::rng());
+        let target_key = RistrettoPublic::from_random(&mut rand::rng());
 
         let apdu = TxSummaryAddTxOut {
             flags: AddTxOutFlags::ASSOC_INPUT_RULES,
@@ -771,9 +770,9 @@ mod test {
 
     #[test]
     fn tx_summary_add_tx_out_unblinding() {
-        let view_public = RistrettoPublic::from_random(&mut OsRng {});
-        let spend_public = RistrettoPublic::from_random(&mut OsRng {});
-        let tx_private_key = RistrettoPrivate::from_random(&mut OsRng {});
+        let view_public = RistrettoPublic::from_random(&mut rand::rng());
+        let spend_public = RistrettoPublic::from_random(&mut rand::rng());
+        let tx_private_key = RistrettoPrivate::from_random(&mut rand::rng());
 
         let hash = ShortAddressHash::from(random::<[u8; 16]>());
 
@@ -782,7 +781,7 @@ mod test {
             &UnmaskedAmount {
                 value: random(),
                 token_id: random(),
-                blinding: Scalar::random(&mut OsRng {}).into(),
+                blinding: Scalar::random(&mut rand::rng()).into(),
             },
             Some((
                 PublicSubaddress {
@@ -802,7 +801,7 @@ mod test {
 
     #[test]
     fn tx_summary_add_tx_in() {
-        let commitment = RistrettoPoint::random(&mut OsRng {});
+        let commitment = RistrettoPoint::random(&mut rand::rng());
 
         let apdu = TxSummaryAddTxIn {
             flags: AddTxInFlags::HAS_INPUT_RULES,
@@ -811,7 +810,7 @@ mod test {
             unmasked_value: random(),
             token_id: random(),
             pseudo_output_commitment: commitment.compress().into(),
-            blinding: Scalar::random(&mut OsRng),
+            blinding: Scalar::random(&mut rand::rng()),
             input_rules_digest: [0xfa; 32],
         };
 
