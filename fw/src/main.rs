@@ -273,7 +273,7 @@ fn handle_btn<RNG: CryptoRng>(
             })
         }
         UiState::TxRequest(ref mut a) => {
-            let r = a.update(btn);
+            let r = a.update(btn, engine);
             let digest = &a.digest;
             r.map_exit(|v| {
                 // Approve or deny transaction (bound to the displayed request)

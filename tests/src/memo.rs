@@ -57,7 +57,7 @@ where
 
     info!("MEMO sign test start");
 
-    let mut t = DeviceHandle::from(t);
+    let mut t = DeviceHandle::<T>::from(t);
 
     // Memo signing requires the app to be unlocked by wallet sync approval
     // (MOB-2026-M3), as clients do prior to building a transaction
@@ -86,6 +86,9 @@ where
         &onetime_private_key,
         target_subaddr.spend_public_key().as_ref(),
     );
+
+    // Ensure the device is in the Init state before proceeding
+    t.reset(Duration::from_secs(1)).await?;
 
     // Initialise transaction
     debug!("Initialise transaction");

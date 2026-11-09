@@ -22,7 +22,7 @@ use ledger_mob_core::{
 
 use super::{
     clear_screen,
-    helpers::{tx_approve_page, tx_deny_page},
+    helpers::{fmt_title, tx_approve_page, tx_deny_page},
     Address, UiResult,
 };
 
@@ -212,7 +212,7 @@ impl TxSummaryApprover {
 
                         DOWN_ARROW.shift_h(-60).shift_v(24).display();
 
-                        let title_str = fmt_page(heading, n, self.num_outputs, &mut title_buff);
+                        let title_str = fmt_title(heading, n, self.num_outputs, &mut title_buff);
 
                         // Lookup address from cache
                         let addr_str = match engine.address(a) {
@@ -245,7 +245,7 @@ impl TxSummaryApprover {
                     }
                     // Swap outputs
                     TransactionEntity::Swap => {
-                        let title_str = fmt_page("Swap", n, self.num_outputs, &mut buff);
+                        let title_str = fmt_title("Swap", n, self.num_outputs, &mut buff);
                         [title_str, value_str].place(Location::Middle, Layout::Centered, false);
                     }
                 }
@@ -265,7 +265,7 @@ impl TxSummaryApprover {
                 let (token_id, _total_kind, value) = &report.totals[n];
 
                 let value_str = fmt_token_val(*value, *token_id, &mut value_buff);
-                let title_str = fmt_page("Total", n, self.num_totals, &mut title_buff);
+                let title_str = fmt_title("Total", n, self.num_totals, &mut title_buff);
                 [title_str, value_str].place(Location::Middle, Layout::Centered, false);
             }
             Deny => {
@@ -277,18 +277,6 @@ impl TxSummaryApprover {
         }
 
         screen_util::screen_update();
-    }
-}
-
-fn fmt_page<'a>(name: &str, index: usize, total: usize, buff: &'a mut [u8]) -> &'a str {
-    let n = match emstr::write!(&mut buff[..], name, "  (", index + 1, '/', total, ')') {
-        Ok(v) => v,
-        Err(_) => return "ENCODE_ERR",
-    };
-
-    match from_utf8(&buff[..n]) {
-        Ok(v) => v,
-        Err(_) => "INVALID_UTF8",
     }
 }
 

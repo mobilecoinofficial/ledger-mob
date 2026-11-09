@@ -261,7 +261,9 @@ pub async fn approve_tx_blind(h: &GenericHandle) {
     let buttons = &[
         // Right button to move to warning screen
         Button::Right,
-        // Right button to move to hash screen
+        // Right button to move to hash screen (page 1/2)
+        Button::Right,
+        // Right button to move to hash page 2/2
         Button::Right,
         // Right button to move to allow screen
         Button::Right,

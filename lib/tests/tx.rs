@@ -371,7 +371,9 @@ async fn tx_retry_after_timeout() -> anyhow::Result<()> {
 const BUTTONS_BLIND: &[Button] = &[
     // Right button to move to warning screen
     Button::Right,
-    // Right button to move to hash screen
+    // Right button to move to hash screen (page 1/2)
+    Button::Right,
+    // Right button to move to hash page 2/2
     Button::Right,
     // Right button to move to allow screen
     Button::Right,

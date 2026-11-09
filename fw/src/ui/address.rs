@@ -1,6 +1,3 @@
-use core::str::from_utf8;
-
-use emstr::EncodeStr;
 use heapless::String;
 use rand_core::CryptoRng;
 
@@ -17,7 +14,7 @@ use ledger_mob_core::{
 };
 use mc_core::account::PublicSubaddress;
 
-use super::{clear_screen, UiResult};
+use super::{clear_screen, helpers::fmt_title, UiResult};
 
 /// Pager for rendering b58 encoded addresses
 #[derive(Clone, Debug, PartialEq)]
@@ -108,17 +105,5 @@ impl<const N: usize> Address<N> {
 
         // Update screen
         screen_util::screen_update();
-    }
-}
-
-fn fmt_title<'a>(name: &str, index: usize, total: usize, buff: &'a mut [u8]) -> &'a str {
-    let n = match emstr::write!(&mut buff[..], name, "  (", index + 1, '/', total, ')') {
-        Ok(v) => v,
-        Err(_) => return "ENCODE_ERR",
-    };
-
-    match from_utf8(&buff[..n]) {
-        Ok(v) => v,
-        Err(_) => "INVALID_UTF8",
     }
 }

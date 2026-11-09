@@ -427,6 +427,14 @@ impl<T: Device + Send> DeviceHandle<T> {
 
         Ok((public_key, resp.signature))
     }
+
+    /// Ensure a device is in the Init state prior to starting a transaction / operation.
+    pub async fn reset(&mut self, timeout: Duration) -> Result<(), Error> {
+        // NOTE: this refuses to reset a device with an approval pending,
+        // see [ensure_idle]
+        let mut t = self.t.lock().await;
+        ensure_idle(&mut *t, timeout).await
+    }
 }
 
 /// Re-export [Device] trait for MobileCoin [DeviceHandle]
