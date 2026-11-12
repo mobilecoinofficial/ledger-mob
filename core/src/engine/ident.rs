@@ -10,6 +10,11 @@ use strum::{EnumIter, EnumString};
 
 use super::{Error, Output};
 
+/// Maximum URI / challenge lengths, shared with the APDU decoder which
+/// enforces them so [Ident] and [super::Event] buffers can always hold a
+/// decoded request
+pub use ledger_mob_apdu::ident::{IDENT_MAX_CHALLENGE_LEN, IDENT_MAX_URI_LEN};
+
 /// Identity challenge state
 #[derive(Copy, Clone, Debug, PartialEq, Default, EnumString, EnumIter)]
 pub enum IdentState {
@@ -27,16 +32,27 @@ pub struct Ident {
     /// SLIP-0017 account index (note this differs from SLIP-0010)
     pub identity_index: u32,
     /// Identity URI
-    pub identity_uri: String<64>,
+    pub identity_uri: String<IDENT_MAX_URI_LEN>,
     /// Challenge to be signed
-    pub challenge: Vec<u8, 64>,
+    pub challenge: Vec<u8, IDENT_MAX_CHALLENGE_LEN>,
 }
 
 impl Ident {
     /// Create a new ident context
     pub fn new(identity_index: u32, uri: &str, challenge: &[u8]) -> Result<Self, Error> {
-        let identity_uri = String::from_str(uri).map_err(|_| Error::InvalidLength)?;
-        let challenge = Vec::try_from(challenge).map_err(|_| Error::InvalidLength)?;
+        // Check the URI is displayable and error if this is not the case
+        if uri.chars().any(|c| c.is_control()) {
+            return Err(Error::InvalidText);
+        }
+
+        // Check the uri and challenge lengths are within bounds
+        // (already enforced by `IdentSignReq::decode`, kept as defence in depth)
+        if uri.len() > IDENT_MAX_URI_LEN || challenge.len() > IDENT_MAX_CHALLENGE_LEN {
+            return Err(Error::InvalidText);
+        }
+
+        let identity_uri = String::from_str(uri).map_err(|_| Error::InvalidText)?;
+        let challenge = Vec::try_from(challenge).map_err(|_| Error::InvalidText)?;
 
         Ok(Self {
             identity_index,

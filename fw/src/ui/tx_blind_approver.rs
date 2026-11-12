@@ -1,10 +1,6 @@
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
-use core::str::from_utf8;
-
 use rand_core::CryptoRng;
-
-use emstr::{helpers::Hex, EncodeStr};
 
 use ledger_device_sdk::buttons::ButtonEvent;
 
@@ -18,18 +14,14 @@ use ledger_mob_core::engine::{Driver, Engine, TxDigest};
 
 use super::{
     clear_screen,
-    helpers::{fmt_title, tx_approve_page, tx_deny_page},
+    helpers::{hex_pages, render_hex_page, tx_approve_page, tx_deny_page},
     UiResult,
 };
 
 /// Transaction hash length in bytes (see [Engine::message])
 const HASH_LEN: usize = 32;
-/// Hex characters per displayed line (4 bytes)
-const LINE_LEN: usize = 8;
-/// Lines per hash page
-const NUM_LINES: usize = 4;
 /// Pages required to show the whole hash (32 bytes = 64 hex chars = 2 x 4 x 8)
-const HASH_PAGES: usize = HASH_LEN * 2 / (LINE_LEN * NUM_LINES);
+const HASH_PAGES: usize = hex_pages(HASH_LEN);
 
 /// UI Approval Element
 ///
@@ -162,7 +154,7 @@ impl TxBlindApprover {
             }
             Hash(page) => match engine.message() {
                 // Display the whole hash, hex encoded, a page at a time (MOB-2026-M6)
-                Some(msg) => render_hash_page(msg, page),
+                Some(msg) => render_hex_page("Tx hash", msg, page, HASH_PAGES),
                 None => {
                     ["No transaction hash", "available, reject"].place(
                         Location::Middle,
@@ -182,34 +174,4 @@ impl TxBlindApprover {
         // Update screen
         screen_util::screen_update();
     }
-}
-
-/// Render one page of the hex encoded hash: a title line followed by
-/// `NUM_LINES` lines of `LINE_LEN` hex characters
-#[cfg_attr(feature = "noinline", inline(never))]
-fn render_hash_page(msg: &[u8], page: usize) {
-    // Hex encode the whole hash
-    let mut hex_buff = [0u8; HASH_LEN * 2];
-    let hex = match emstr::write!(&mut hex_buff[..], Hex(msg)) {
-        Ok(n) => from_utf8(&hex_buff[..n]).unwrap_or("INVALID_UTF8"),
-        Err(_) => "ENCODE_ERR",
-    };
-
-    // Setup line buffer for display
-    let mut line_buff = [""; NUM_LINES + 1];
-
-    // Set title
-    let mut title_buff = [0u8; 20];
-    line_buff[0] = fmt_title("Tx hash", page, HASH_PAGES, &mut title_buff);
-
-    // Write hash line by line, lines past the end of the encoding are left blank
-    for (i, line) in line_buff[1..].iter_mut().enumerate() {
-        let start = (page * NUM_LINES + i) * LINE_LEN;
-        if let Some(l) = hex.get(start..start + LINE_LEN) {
-            *line = l;
-        }
-    }
-
-    // Render lines
-    line_buff.place(Location::Middle, Layout::Centered, false);
 }

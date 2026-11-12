@@ -265,7 +265,7 @@ fn handle_btn<RNG: CryptoRng>(
         }
         #[cfg(feature = "ident")]
         UiState::IdentRequest(ref mut a) => {
-            let r = a.update(btn);
+            let r = a.update(btn, engine);
             let digest = &a.digest;
             r.map_exit(|v| {
                 // Set ident approval (bound to the displayed request)

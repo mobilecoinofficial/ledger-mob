@@ -1562,6 +1562,104 @@ mod test {
         assert!(e.ident_approve(true, &before));
     }
 
+    /// Build a raw `IdentSignReq` payload with arbitrary field lengths
+    fn raw_ident_sign(buff: &mut [u8], uri_len: usize, challenge_len: usize) -> usize {
+        buff[..4].copy_from_slice(&1u32.to_le_bytes());
+        buff[4] = uri_len as u8;
+        buff[5] = challenge_len as u8;
+        buff[6] = 0;
+        buff[7] = 0;
+        buff[8..][..uri_len].fill(b'a');
+        buff[8 + uri_len..][..challenge_len].fill(0xaa);
+        8 + uri_len + challenge_len
+    }
+
+    /// Over-long identity requests are rejected at parse time rather than
+    /// panicking in the (infallible) APDU to event conversion
+    #[test]
+    fn ident_sign_too_long_rejected() {
+        use ledger_mob_apdu::{
+            ident::{IdentSignReq, IDENT_MAX_CHALLENGE_LEN, IDENT_MAX_URI_LEN},
+            ApduError, ApduStatic,
+        };
+
+        let mut buff = [0u8; 256];
+
+        // Maximum lengths are accepted
+        let n = raw_ident_sign(&mut buff, IDENT_MAX_URI_LEN, IDENT_MAX_CHALLENGE_LEN);
+        match Event::parse(IdentSignReq::INS, &buff[..n]) {
+            Ok(Event::IdentSign {
+                ident_uri,
+                challenge,
+                ..
+            }) => {
+                assert_eq!(ident_uri.len(), IDENT_MAX_URI_LEN);
+                assert_eq!(challenge.len(), IDENT_MAX_CHALLENGE_LEN);
+            }
+            r => panic!("unexpected parse result: {r:?}"),
+        }
+
+        // Over-long URI (fits the APDU, exceeds the engine buffer)
+        let n = raw_ident_sign(&mut buff, IDENT_MAX_URI_LEN + 1, 32);
+        assert!(matches!(
+            Event::parse(IdentSignReq::INS, &buff[..n]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Much longer URI, up to the APDU payload limit
+        let n = raw_ident_sign(&mut buff, 200, 32);
+        assert!(matches!(
+            Event::parse(IdentSignReq::INS, &buff[..n]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Over-long challenge
+        let n = raw_ident_sign(&mut buff, 32, IDENT_MAX_CHALLENGE_LEN + 1);
+        assert!(matches!(
+            Event::parse(IdentSignReq::INS, &buff[..n]),
+            Err(ApduError::InvalidLength)
+        ));
+    }
+
+    /// Over-long or truncated messages are rejected at parse time rather than
+    /// panicking in the (infallible) APDU to event conversion
+    #[test]
+    fn tx_set_message_too_long_rejected() {
+        use ledger_mob_apdu::{
+            tx::{TxSetMessage, TX_MESSAGE_MAX_LEN},
+            ApduError, ApduStatic,
+        };
+
+        let mut buff = [0u8; 256];
+
+        // Truncated header
+        assert!(matches!(
+            Event::parse(TxSetMessage::INS, &buff[..3]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Truncated body
+        buff[0] = 32;
+        assert!(matches!(
+            Event::parse(TxSetMessage::INS, &buff[..4 + 31]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Maximum length is accepted
+        buff[0] = TX_MESSAGE_MAX_LEN as u8;
+        match Event::parse(TxSetMessage::INS, &buff) {
+            Ok(Event::TxSetMessage(m)) => assert_eq!(m.len(), TX_MESSAGE_MAX_LEN),
+            r => panic!("unexpected parse result: {r:?}"),
+        }
+
+        // Over-long message
+        buff[0] = (TX_MESSAGE_MAX_LEN + 1) as u8;
+        assert!(matches!(
+            Event::parse(TxSetMessage::INS, &buff),
+            Err(ApduError::InvalidLength)
+        ));
+    }
+
     /// Ensure we're handling unexpected events
     #[test]
     fn invalid_events() {

@@ -5,7 +5,19 @@
 use encdec::{Decode, Encode};
 
 use super::{ApduError, ApduStatic, Instruction, MOB_APDU_CLA};
-use crate::helpers::arr;
+use crate::{helpers::arr, APDU_MAX_LEN};
+
+/// Maximum identity URI length in bytes
+///
+/// Enforced by [IdentSignReq] encoding and decoding so that the
+/// engine's fixed-size buffers can never overflow.
+pub const IDENT_MAX_URI_LEN: usize = 64;
+
+/// Maximum identity challenge length in bytes
+///
+/// Enforced by [IdentSignReq] encoding and decoding so that the
+/// engine's fixed-size buffers can never overflow.
+pub const IDENT_MAX_CHALLENGE_LEN: usize = 64;
 
 /// Request an ed25519 identity for provided URI and index,
 /// returning a state object.
@@ -68,8 +80,14 @@ impl<'a> Encode for IdentSignReq<'a> {
         let mut index = 0;
         let d = self.identity_uri.as_bytes();
 
+        // Check field lengths are within protocol bounds
+        if d.len() > IDENT_MAX_URI_LEN || self.challenge.len() > IDENT_MAX_CHALLENGE_LEN {
+            return Err(ApduError::InvalidLength);
+        }
+
         // Check buffer length is valid
-        if buff.len() < d.len() + self.challenge.len() + 8 {
+        let encoded_len = 8 + d.len() + self.challenge.len();
+        if buff.len() < encoded_len || encoded_len > APDU_MAX_LEN {
             return Err(ApduError::InvalidLength);
         }
 
@@ -132,6 +150,13 @@ impl<'a> Decode<'a> for IdentSignReq<'a> {
 
         // Skip padding
         index += 2;
+
+        // Check field lengths are within protocol bounds, the engine stores
+        // these in fixed-size buffers so over-long values must be rejected
+        // here rather than panicking on conversion
+        if uri_len > IDENT_MAX_URI_LEN || challenge_len > IDENT_MAX_CHALLENGE_LEN {
+            return Err(ApduError::InvalidLength);
+        }
 
         // Check full buffer length (MOB-06.8)
         if buff.len() < 8 + uri_len + challenge_len {
@@ -224,6 +249,54 @@ mod test {
 
         let mut buff = [0u8; 256];
         encode_decode_apdu(&mut buff, &apdu);
+    }
+
+    /// Build a raw [IdentSignReq] payload with arbitrary field lengths,
+    /// bypassing the bounds checks in [Encode]
+    fn raw_ident_sign(buff: &mut [u8], uri_len: usize, challenge_len: usize) -> usize {
+        buff[..4].copy_from_slice(&1u32.to_le_bytes());
+        buff[4] = uri_len as u8;
+        buff[5] = challenge_len as u8;
+        buff[6] = 0;
+        buff[7] = 0;
+        buff[8..][..uri_len].fill(b'a');
+        buff[8 + uri_len..][..challenge_len].fill(0xaa);
+        8 + uri_len + challenge_len
+    }
+
+    #[test]
+    fn identity_key_req_apdu_max_lengths() {
+        let mut buff = [0u8; 256];
+
+        // Maximum lengths decode
+        let n = raw_ident_sign(&mut buff, IDENT_MAX_URI_LEN, IDENT_MAX_CHALLENGE_LEN);
+        let (req, m) = IdentSignReq::decode(&buff[..n]).expect("max length decode failed");
+        assert_eq!(m, n);
+        assert_eq!(req.identity_uri.len(), IDENT_MAX_URI_LEN);
+        assert_eq!(req.challenge.len(), IDENT_MAX_CHALLENGE_LEN);
+
+        // Over-long URI is rejected
+        let n = raw_ident_sign(&mut buff, IDENT_MAX_URI_LEN + 1, 32);
+        assert!(matches!(
+            IdentSignReq::decode(&buff[..n]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Over-long challenge is rejected
+        let n = raw_ident_sign(&mut buff, 32, IDENT_MAX_CHALLENGE_LEN + 1);
+        assert!(matches!(
+            IdentSignReq::decode(&buff[..n]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Encoding over-long values is also rejected
+        let long_uri = [b'a'; IDENT_MAX_URI_LEN + 1];
+        let uri = core::str::from_utf8(&long_uri).unwrap();
+        let apdu = IdentSignReq::new(1, uri, &[0xaa; 32]);
+        assert!(matches!(
+            apdu.encode(&mut buff),
+            Err(ApduError::InvalidLength)
+        ));
     }
 
     #[test]
