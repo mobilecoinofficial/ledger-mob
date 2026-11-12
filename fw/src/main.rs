@@ -488,9 +488,17 @@ fn handle_apdu<RNG: CryptoRng>(
     *output = match engine.update(evt) {
         Ok(v) => v,
         Err(e) => {
+            // Replace the progress page when a transaction fails, rather
+            // than leaving this stale. The message times out to the menu
+            // and resets the engine.
+            let failed = engine.state() == State::Error && ui.state.is_progress();
+            if failed {
+                ui.state = UiState::message("Transaction error");
+            }
+
             let r = 0x6d00 | (e as u8) as u16;
             comm.reply(Reply(r));
-            return false;
+            return failed;
         }
     };
 
@@ -536,14 +544,23 @@ fn handle_apdu<RNG: CryptoRng>(
         // Update to TX approval UI when engine state is pending
         State::Pending if !ui.state.is_tx_request() => match engine.report() {
             #[cfg(feature = "summary")]
-            Some(r) => {
-                ui.state = UiState::TxSummaryRequest(TxSummaryApprover::new(
-                    r.outputs.len(),
-                    r.totals.len(),
-                    engine.digest().clone(),
-                ));
-                render = true;
-            }
+            Some(r) => match TxSummaryApprover::new(r, engine.digest().clone()) {
+                Ok(a) => {
+                    ui.state = UiState::TxSummaryRequest(a);
+                    render = true;
+                }
+                // Refuse transactions with a value the approver can not show
+                // in full, these are never offered for approval (MOB-2026-M6).
+                // The message times out to the menu and resets the engine.
+                Err(e) => {
+                    engine.deny();
+                    ui.state = UiState::message("Cannot display TX");
+
+                    let r = 0x6d00 | (e as u8) as u16;
+                    comm.reply(Reply(r));
+                    return true;
+                }
+            },
             _ => {
                 ui.state = UiState::TxRequest(TxBlindApprover::new(engine.digest().clone()));
                 render = true;

@@ -26,9 +26,7 @@ use mc_crypto_keys::{
 use mc_crypto_memo_mac::compute_category1_hmac;
 use mc_crypto_ring_signature::{onetime_keys::recover_onetime_private_key, KeyImage};
 #[cfg(feature = "summary")]
-pub use mc_transaction_summary::TransactionEntity;
-#[cfg(feature = "summary")]
-use mc_transaction_summary::TxSummaryUnblindingReport;
+pub use mc_transaction_summary::{TotalKind, TransactionEntity, TxSummaryUnblindingReport};
 pub use mc_transaction_types::{BlockVersion, TokenId};
 
 use crate::helpers::sign_authority;

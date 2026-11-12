@@ -2,7 +2,11 @@ use heapless::String;
 use rand_core::CryptoRng;
 
 use ledger_device_sdk::buttons::ButtonEvent;
-use ledger_device_sdk::ui::{bagls::*, layout::Draw, screen_util};
+use ledger_device_sdk::ui::{
+    bagls::*,
+    layout::{Draw, Layout, Location, StringPlace},
+    screen_util,
+};
 
 use ledger_mob_core::{
     engine::{Driver, Engine, FogId},
@@ -10,11 +14,7 @@ use ledger_mob_core::{
 };
 use mc_core::account::PublicSubaddress;
 
-use super::{
-    clear_screen,
-    helpers::{render_text_page, text_pages},
-    UiResult,
-};
+use super::{clear_screen, Text, UiResult};
 
 /// Pager for rendering b58 encoded addresses
 #[derive(Clone, Debug, PartialEq)]
@@ -31,8 +31,8 @@ impl<const N: usize> Address<N> {
         let value =
             b58_encode_public_address::<N>(address, fog_id.url(), fog_authority_sig).unwrap();
 
-        // Compute number of pages for display
-        let num_pages = text_pages(value.len());
+        // Compute number of pages for display (b58 is always printable ASCII)
+        let num_pages = Text::str(&value).map(|t| t.pages()).unwrap_or(1);
 
         // Setup object
         Self {
@@ -74,7 +74,11 @@ impl<const N: usize> Address<N> {
         }
 
         // Render the current page of the address
-        render_text_page("Address", &self.value, self.page, self.num_pages);
+        match Text::str(&self.value) {
+            Ok(t) => t.place("Address", self.page),
+            // Unreachable, b58 is printable ASCII
+            Err(_) => "CANNOT DISPLAY".place(Location::Middle, Layout::Centered, false),
+        }
 
         // Update screen
         screen_util::screen_update();

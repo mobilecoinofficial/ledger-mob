@@ -19,7 +19,6 @@ default = ["cli", "prost", "summary", "ident"]
 [dependencies]
 async-trait = "0.1.57"
 anyhow = "1.0.58"
-base64 = "0.21.0"
 clap = { version = "4.0.26", features = ["derive"] }
 ed25519-dalek = { version = "3", default-features = false }
 encdec = "0.10.0"

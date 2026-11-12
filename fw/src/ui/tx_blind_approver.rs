@@ -14,14 +14,14 @@ use ledger_mob_core::engine::{Driver, Engine, TxDigest};
 
 use super::{
     clear_screen,
-    helpers::{hex_pages, render_hex_page, tx_approve_page, tx_deny_page},
-    UiResult,
+    helpers::{tx_approve_page, tx_deny_page},
+    Text, UiResult,
 };
 
 /// Transaction hash length in bytes (see [Engine::message])
 const HASH_LEN: usize = 32;
 /// Pages required to show the whole hash (32 bytes = 64 hex chars = 2 x 4 x 8)
-const HASH_PAGES: usize = hex_pages(HASH_LEN);
+const HASH_PAGES: usize = Text::hex(&[0u8; HASH_LEN]).pages();
 
 /// UI Approval Element
 ///
@@ -154,7 +154,7 @@ impl TxBlindApprover {
             }
             Hash(page) => match engine.message() {
                 // Display the whole hash, hex encoded, a page at a time (MOB-2026-M6)
-                Some(msg) => render_hex_page("Tx hash", msg, page, HASH_PAGES),
+                Some(msg) => Text::hex(msg).place("Tx hash", page),
                 None => {
                     ["No transaction hash", "available, reject"].place(
                         Location::Middle,

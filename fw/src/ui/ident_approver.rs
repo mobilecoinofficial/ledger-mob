@@ -12,11 +12,7 @@ use ledger_device_sdk::ui::{
 
 use ledger_mob_core::engine::{Driver, Engine, TxDigest};
 
-use super::{
-    clear_screen,
-    helpers::{hex_pages, render_hex_page, render_text_page, text_pages},
-    UiResult,
-};
+use super::{clear_screen, Text, UiResult};
 
 /// UI Approval Element
 ///
@@ -51,11 +47,16 @@ struct Pages {
 impl Pages {
     fn new<D: Driver, R: CryptoRng>(engine: &Engine<D, R>) -> Self {
         match engine.ident() {
-            Some(ident) => Self {
-                uri: text_pages(ident.uri().len()),
-                challenge: hex_pages(ident.challenge().len()),
-                displayable: uri_displayable(ident.uri()),
-            },
+            Some(ident) => {
+                // The engine refuses non-displayable URIs, this is the
+                // last line of defence before the SDK font lookup
+                let uri = Text::str(ident.uri());
+                Self {
+                    uri: uri.as_ref().map(|t| t.pages()).unwrap_or(1),
+                    challenge: Text::hex(ident.challenge()).pages(),
+                    displayable: uri.is_ok(),
+                }
+            }
             None => Self {
                 uri: 1,
                 challenge: 1,
@@ -63,12 +64,6 @@ impl Pages {
             },
         }
     }
-}
-
-/// A URI can be displayed if it is printable ASCII, other characters can not
-/// be rendered by the device font (and would be invisible or crash the SDK)
-fn uri_displayable(uri: &str) -> bool {
-    uri.bytes().all(|b| (0x20..0x7f).contains(&b))
 }
 
 impl IdentApprover {
@@ -156,12 +151,10 @@ impl IdentApprover {
             Init => {
                 ["Identity", "Request"].place(Location::Middle, Layout::Centered, false);
             }
-            Uri(page) => match engine.ident() {
+            Uri(page) => match engine.ident().map(|i| Text::str(i.uri())) {
                 // Display the whole URI, a page at a time (MOB-2026-M6)
-                Some(ident) if pages.displayable => {
-                    render_text_page("URI", ident.uri(), page, pages.uri)
-                }
-                Some(_) => {
+                Some(Ok(uri)) => uri.place("URI", page),
+                Some(Err(_)) => {
                     ["URI not displayable,", "reject"].place(
                         Location::Middle,
                         Layout::Centered,
@@ -172,9 +165,7 @@ impl IdentApprover {
             },
             Challenge(page) => match engine.ident() {
                 // Display the whole challenge, hex encoded, a page at a time (MOB-2026-M6)
-                Some(ident) => {
-                    render_hex_page("Challenge", ident.challenge(), page, pages.challenge)
-                }
+                Some(ident) => Text::hex(ident.challenge()).place("Challenge", page),
                 None => no_request_page(),
             },
             Deny => {

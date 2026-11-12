@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use strum::{EnumIter, EnumString};
 
 use super::{Error, Output};
+use crate::helpers::is_displayable_text;
 
 /// Maximum URI / challenge lengths, shared with the APDU decoder which
 /// enforces them so [Ident] and [super::Event] buffers can always hold a
@@ -41,7 +42,7 @@ impl Ident {
     /// Create a new ident context
     pub fn new(identity_index: u32, uri: &str, challenge: &[u8]) -> Result<Self, Error> {
         // Check the URI is displayable and error if this is not the case
-        if uri.chars().any(|c| c.is_control()) {
+        if !is_displayable_text(uri) {
             return Err(Error::InvalidText);
         }
 
@@ -122,8 +123,24 @@ pub(crate) fn derive_bip32(uri: &str, index: u32) -> [u32; 5] {
 mod test {
     use ed25519_dalek::{SigningKey, VerifyingKey};
 
-    use super::derive_bip32;
+    use super::{derive_bip32, Error, Ident};
     use ledger_mob_tests::ident::{Vector, VECTORS};
+
+    /// URIs the device can not show in full are refused at creation
+    #[test]
+    fn uri_must_be_displayable() {
+        let challenge = [0xaau8; 32];
+
+        assert!(Ident::new(1, "ssh://user@example.com", &challenge).is_ok());
+
+        for uri in ["ssh://a\nb", "ssh://caf\u{e9}", "\x7f", "ssh://\u{1f600}"] {
+            assert_eq!(
+                Ident::new(1, uri, &challenge).map(|_| ()),
+                Err(Error::InvalidText),
+                "{uri:?}"
+            );
+        }
+    }
 
     #[test]
     fn slip0013_derive_path() {

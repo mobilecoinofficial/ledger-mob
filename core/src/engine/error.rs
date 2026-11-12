@@ -81,6 +81,10 @@ pub enum Error {
     #[cfg_attr(feature = "thiserror", error("invalid or non-displayable text"))]
     InvalidText = 0x12,
 
+    /// Value cannot be shown in full on the approval screens (MOB-2026-M6)
+    #[cfg_attr(feature = "thiserror", error("value cannot be displayed in full"))]
+    NotDisplayable = 0x13,
+
     /// Unknown / not-yet defined error (placeholder)
     #[cfg_attr(feature = "thiserror", error("unknown"))]
     Unknown = 0xf0,
