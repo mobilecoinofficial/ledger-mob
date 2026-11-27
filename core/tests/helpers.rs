@@ -4,22 +4,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bip39::Seed;
 use ledger_proto::{ApduBase, ApduReq};
 use log::{debug, trace};
 
-use ledger_mob_core::engine::{Driver, Engine, Error, Event};
+use ledger_mob_core::engine::{DefaultRng, Driver, Engine, Error, Event};
 use mc_core::slip10::Slip10Key;
 
 pub const MNEMONIC: &str = "duck deal pretty pen thunder economy wide common goose fit engine main aisle curtain choose cube claim snake enroll detect brief history float unit";
 
 #[derive(Clone)]
 pub struct TestEngine {
-    pub engine: Arc<Mutex<Engine<TestDriver>>>,
+    pub engine: Arc<Mutex<Engine<TestDriver, DefaultRng>>>,
 }
 
 impl TestEngine {
-    pub fn new(engine: Engine<TestDriver>) -> Self {
+    pub fn new(engine: Engine<TestDriver, DefaultRng>) -> Self {
         Self {
             engine: Arc::new(Mutex::new(engine)),
         }
@@ -96,9 +95,9 @@ pub struct TestDriver {
 }
 
 impl TestDriver {
-    pub fn new(seed: Seed) -> Self {
+    pub fn new(seed: [u8; 64]) -> Self {
         let mut b = [0u8; 64];
-        b.copy_from_slice(seed.as_bytes());
+        b.copy_from_slice(&seed);
         Self { seed: b }
     }
 }

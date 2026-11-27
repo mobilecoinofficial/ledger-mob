@@ -2,7 +2,7 @@
 
 use core::str::from_utf8;
 
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 use strum::{Display, EnumCount};
 
 use emstr::{helpers::Hex, EncodeStr};
@@ -66,7 +66,7 @@ impl TxSummaryApprover {
     /// Update [Approver] state, handling button events and returning the
     /// approval state on exit
     #[cfg_attr(feature = "noinline", inline(never))]
-    pub fn update<D: Driver, R: RngCore + CryptoRng>(
+    pub fn update<D: Driver, R: CryptoRng>(
         &mut self,
         btn: &ButtonEvent,
         engine: &Engine<D, R>,
@@ -154,7 +154,7 @@ impl TxSummaryApprover {
     }
 
     /// Render the [Approver] based on it's current internal state
-    pub fn render<D: Driver, R: RngCore + CryptoRng>(&self, engine: &Engine<D, R>) {
+    pub fn render<D: Driver, R: CryptoRng>(&self, engine: &Engine<D, R>) {
         use TxSummaryApproverState::*;
         let mut title_buff = [0u8; 20];
         let mut value_buff = [0u8; 20];

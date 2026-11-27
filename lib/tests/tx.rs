@@ -2,7 +2,7 @@ use std::{path::PathBuf, time::Duration};
 
 use log::{debug, info};
 
-use bip39::{Language, Mnemonic, Seed};
+use mc_core::slip10::Mnemonic;
 
 use ledger_mob_tests::transaction::{test, TransactionExpectation, TRANSACTIONS};
 use ledger_sim::*;
@@ -13,12 +13,12 @@ use helpers::setup;
 async fn tx<'a>(v: &TransactionExpectation<'a>, n: usize) -> anyhow::Result<()> {
     // Generate mnemonic
     // NOTE TX MNEMONIC MUST MATCH OBJECT
-    let mnemonic = Mnemonic::from_phrase(v.mnemonic, Language::English)?;
-    let seed = Seed::new(&mnemonic, "");
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
     info!("using mnemonic: '{}'", mnemonic.phrase());
 
     // Setup simulator
-    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(&seed)))).await;
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
 
     // Run transaction signing test
     test(t, || approve_tx(&s, n, BUTTONS_BLIND), v).await?;
@@ -46,12 +46,12 @@ async fn tx3() -> anyhow::Result<()> {
 
     // Generate mnemonic
     // NOTE TX MNEMONIC MUST MATCH OBJECT
-    let mnemonic = Mnemonic::from_phrase(v.mnemonic, Language::English)?;
-    let seed = Seed::new(&mnemonic, "");
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
     info!("using mnemonic: '{}'", mnemonic.phrase());
 
     // Setup simulator
-    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(&seed)))).await;
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
 
     // Run transaction signing test
     test(t, || approve_tx(&s, 3, BUTTONS_SUMMARY), v).await?;
@@ -69,12 +69,12 @@ async fn tx4() -> anyhow::Result<()> {
 
     // Generate mnemonic
     // NOTE TX MNEMONIC MUST MATCH OBJECT
-    let mnemonic = Mnemonic::from_phrase(v.mnemonic, Language::English)?;
-    let seed = Seed::new(&mnemonic, "");
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
     info!("using mnemonic: '{}'", mnemonic.phrase());
 
     // Setup simulator
-    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(&seed)))).await;
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
 
     // Run transaction signing test
     test(t, || approve_tx(&s, 3, BUTTONS_SUMMARY), v).await?;

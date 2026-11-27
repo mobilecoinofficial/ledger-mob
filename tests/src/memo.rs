@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mc_crypto_memo_mac::compute_category1_hmac;
-use rand_core::{OsRng, RngCore};
+use rand_core::Rng;
 use tracing::{debug, info};
 
 use mc_core::{
@@ -41,11 +41,11 @@ where
     info!("MEMO sign test start");
 
     // Setup fake transaction and target
-    let onetime_private_key = RistrettoPrivate::from_random(&mut OsRng {});
+    let onetime_private_key = RistrettoPrivate::from_random(&mut rand::rng());
 
     let target = Account::new(
-        RistrettoPrivate::from_random(&mut OsRng {}).into(),
-        RistrettoPrivate::from_random(&mut OsRng {}).into(),
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
     );
     let target_subaddr = target.subaddress(10);
 
@@ -67,7 +67,7 @@ where
 
     // Sign memo
     let mut payload = [0u8; 48];
-    OsRng {}.fill_bytes(&mut payload);
+    rand::rng().fill_bytes(&mut payload);
 
     let tx_memo_sign = TxMemoSign::new(
         DEFAULT_SUBADDRESS_INDEX,

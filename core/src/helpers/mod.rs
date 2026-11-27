@@ -216,7 +216,6 @@ mod test {
     use mc_account_keys::AccountKey;
     use mc_api::printable::printable_wrapper::Wrapper;
     use mc_transaction_types::TokenId;
-    use rand_core::OsRng;
 
     use super::*;
     use crate::engine::{FogCert, FogId};
@@ -266,7 +265,7 @@ mod test {
     fn short_address_hash_no_fog() {
         for _i in 0..10 {
             // Create random account without fog info
-            let a = AccountKey::random(&mut OsRng {});
+            let a = AccountKey::random(&mut rand::rng());
 
             // Test short address hashing
             let h1 = ShortAddressHash::from(&a.default_subaddress());
@@ -281,7 +280,7 @@ mod test {
         for f in FOGS {
             for _i in 0..10 {
                 // Create random account with fog info
-                let a = AccountKey::random(&mut OsRng {}).with_fog(f.url(), "", f.spki());
+                let a = AccountKey::random(&mut rand::rng()).with_fog(f.url(), "", f.spki());
                 let p = a.default_subaddress();
 
                 // Test short address hashing
@@ -303,7 +302,7 @@ mod test {
     fn b58_address_no_fog() {
         for _i in 0..10 {
             // Create random account without fog info
-            let a = AccountKey::random(&mut OsRng {});
+            let a = AccountKey::random(&mut rand::rng());
             let p = a.default_subaddress();
 
             // Local b58 encoding
@@ -325,7 +324,6 @@ mod test {
                     }),
                     ..Default::default()
                 })),
-                ..Default::default()
             };
             let s2 = wrapper.b58_encode();
 
@@ -338,7 +336,7 @@ mod test {
         for f in FOGS {
             for _i in 0..10 {
                 // Create random account with fog info
-                let a = AccountKey::random(&mut OsRng {}).with_fog(f.url(), "", f.spki());
+                let a = AccountKey::random(&mut rand::rng()).with_fog(f.url(), "", f.spki());
                 let p = a.default_subaddress();
 
                 // Local b58 encoding
@@ -362,7 +360,6 @@ mod test {
                         fog_report_id: "".to_string(),
                         fog_authority_sig: p.fog_authority_sig().unwrap_or(&[]).to_vec(),
                     })),
-                    ..Default::default()
                 };
                 let s2 = wrapper.b58_encode();
 

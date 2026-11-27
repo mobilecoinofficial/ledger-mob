@@ -8,7 +8,7 @@ use tracing_subscriber::{EnvFilter, FmtSubscriber};
 use ledger_lib::{Device, Filters, LedgerProvider, Transport};
 
 use ledger_mob_tests::transaction::TransactionExpectation;
-use mc_core::slip10::{Language, Mnemonic};
+use mc_core::slip10::Mnemonic;
 
 /// Test CLI arguments
 #[derive(Clone, Debug, Parser)]
@@ -38,7 +38,7 @@ pub struct Opts {
 }
 
 pub fn mnemonic_from_str(s: &str) -> anyhow::Result<Mnemonic> {
-    let m = Mnemonic::from_phrase(s, Language::English)?;
+    let m = Mnemonic::from_phrase(s)?;
     Ok(m)
 }
 

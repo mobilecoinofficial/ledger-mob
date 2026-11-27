@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 
 use ledger_device_sdk::buttons::ButtonEvent;
 use ledger_device_sdk::ui::{
@@ -30,7 +30,7 @@ impl AppInfo {
         }
     }
 
-    pub fn render<D: Driver, R: RngCore + CryptoRng>(&self, _engine: &Engine<D, R>) {
+    pub fn render<D: Driver, R: CryptoRng>(&self, _engine: &Engine<D, R>) {
         // Clear screen
         clear_screen();
 

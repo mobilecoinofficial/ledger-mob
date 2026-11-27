@@ -102,14 +102,13 @@ mod test {
     use mc_crypto_ring_signature::KeyImage;
     use mc_util_from_random::FromRandom;
     use rand::random;
-    use rand_core::OsRng;
 
     use super::*;
     use crate::test::encode_decode_apdu;
 
     #[test]
     fn key_image_get_apdu() {
-        let pub_key = RistrettoPublic::from(&RistrettoPrivate::from_random(&mut OsRng {}));
+        let pub_key = RistrettoPublic::from(&RistrettoPrivate::from_random(&mut rand::rng()));
 
         let apdu = KeyImageReq::new(random(), random(), pub_key.into());
 
@@ -119,7 +118,7 @@ mod test {
 
     #[test]
     fn key_image_ans_apdu() {
-        let key_image = KeyImage::from(&RistrettoPrivate::from_random(&mut OsRng {}));
+        let key_image = KeyImage::from(&RistrettoPrivate::from_random(&mut rand::rng()));
 
         let apdu = KeyImageResp::new(random(), random(), key_image);
 

@@ -1,5 +1,3 @@
-use bip39::{Language, Seed};
-
 use ledger_mob_core::engine::{Engine, RING_SIZE};
 
 use mc_core::slip10::Mnemonic;
@@ -11,8 +9,8 @@ use helpers::*;
 async fn memo_sign() -> anyhow::Result<()> {
     let _ = simplelog::SimpleLogger::init(log::LevelFilter::Debug, Default::default());
 
-    let mnemonic = Mnemonic::from_phrase(MNEMONIC, Language::English)?;
-    let seed = Seed::new(&mnemonic, "");
+    let mnemonic = Mnemonic::from_phrase(MNEMONIC)?;
+    let seed = mnemonic.to_seed("");
 
     let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
 

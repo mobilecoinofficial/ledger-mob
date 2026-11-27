@@ -5,7 +5,7 @@
 use std::{future::Future, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rand_core::{CryptoRng, OsRng, RngCore};
+use rand_core::CryptoRng;
 use tracing::{debug, info};
 
 use mc_core::{
@@ -53,12 +53,12 @@ where
     info!("MLSAG test start");
 
     // Setup MLSAG
-    let pseudo_output_blinding = Scalar::random(&mut OsRng {});
+    let pseudo_output_blinding = Scalar::random(&mut rand::rng());
     let params = RingMLSAGParameters::random(
         &account,
         ring_size - 1,
         pseudo_output_blinding,
-        &mut OsRng {},
+        &mut rand::rng(),
     );
 
     info!(
@@ -279,7 +279,7 @@ pub struct RingMLSAGParameters {
 }
 
 impl RingMLSAGParameters {
-    pub fn random<RNG: RngCore + CryptoRng>(
+    pub fn random<RNG: CryptoRng>(
         account: &Account,
         num_mixins: usize,
         pseudo_output_blinding: Scalar,
@@ -367,11 +367,7 @@ impl RingMLSAGParameters {
         }
     }
 
-    pub fn sign(
-        &self,
-        rng: impl RngCore + CryptoRng,
-        balance_check: bool,
-    ) -> Result<RingMLSAG, Error> {
+    pub fn sign(&self, rng: impl CryptoRng, balance_check: bool) -> Result<RingMLSAG, Error> {
         let opts = MlsagSignParams {
             ring_size: self.ring.len(),
             message: &self.message,

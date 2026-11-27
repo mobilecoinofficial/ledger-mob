@@ -6,7 +6,6 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mc_crypto_ring_signature::onetime_keys::{
     create_tx_out_public_key, create_tx_out_target_key, recover_onetime_private_key,
 };
-use rand_core::OsRng;
 use tracing::info;
 
 use mc_core::{
@@ -43,7 +42,7 @@ where
 
     // Synthesize transaction for key image recovery
 
-    let tx_private_key = RistrettoPrivate::from_random(&mut OsRng {});
+    let tx_private_key = RistrettoPrivate::from_random(&mut rand::rng());
 
     let tx_out_public =
         create_tx_out_public_key(&tx_private_key, target_subaddr.spend_public_key().as_ref());

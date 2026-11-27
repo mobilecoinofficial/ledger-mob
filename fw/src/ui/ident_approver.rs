@@ -1,7 +1,7 @@
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
 use emstr::{helpers::Hex, EncodeStr};
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 
 use ledger_device_sdk::buttons::ButtonEvent;
 
@@ -78,7 +78,7 @@ impl IdentApprover {
     }
 
     /// Render the [Approver] based on it's current internal state
-    pub fn render<D: Driver, R: RngCore + CryptoRng>(&self, engine: &Engine<D, R>) {
+    pub fn render<D: Driver, R: CryptoRng>(&self, engine: &Engine<D, R>) {
         use ApproverState::*;
 
         let mut buff = [0u8; 20];

@@ -12,7 +12,7 @@ extern crate alloc;
 use core::mem::MaybeUninit;
 
 use encdec::Encode;
-use rand_core::{CryptoRng, RngCore};
+use rand_core::{CryptoRng, UnwrapErr};
 
 use ledger_device_sdk::ui::layout::{Layout, Location, StringPlace};
 use ledger_device_sdk::{
@@ -54,7 +54,7 @@ static mut APP_CTX: MaybeUninit<AppCtx> = MaybeUninit::uninit();
 
 /// Container for app context to simplify global init
 struct AppCtx {
-    engine: Engine<LedgerDriver, LedgerRng>,
+    engine: Engine<LedgerDriver, UnwrapErr<LedgerRng>>,
     ui: Ui,
     event: Event,
     output: Output,
@@ -62,16 +62,6 @@ struct AppCtx {
 
 // Setup ledger panic handler
 ledger_device_sdk::set_panic!(ledger_device_sdk::exiting_panic);
-
-// Setup custom (OS) getrandom function
-getrandom::register_custom_getrandom!(app_getrandom);
-
-// Bind getrandom via nanos_sdk call
-#[no_mangle]
-pub fn app_getrandom(buff: &mut [u8]) -> Result<(), getrandom::Error> {
-    ledger_device_sdk::random::rand_bytes(buff);
-    Ok(())
-}
 
 #[no_mangle]
 extern "C" fn sample_main() {
@@ -95,7 +85,7 @@ extern "C" fn sample_main() {
     let (engine, ui, event, output) = unsafe {
         let p = &mut *(&raw mut APP_CTX).cast::<AppCtx>();
 
-        Engine::init(&mut p.engine, LedgerDriver {}, LedgerRng {});
+        Engine::init(&mut p.engine, LedgerDriver {}, UnwrapErr(LedgerRng));
         Ui::init(&mut p.ui);
         Event::init(&mut p.event);
         Output::init(&mut p.output);
@@ -201,7 +191,7 @@ extern "C" fn sample_main() {
 
 /// Handle button events, returning true if UI should be redrawn
 #[cfg_attr(feature = "noinline", inline(never))]
-fn handle_btn<RNG: RngCore + CryptoRng>(
+fn handle_btn<RNG: CryptoRng>(
     engine: &mut Engine<LedgerDriver, RNG>,
     ui: &mut Ui,
     btn: &ButtonEvent,
@@ -329,7 +319,7 @@ fn handle_btn<RNG: RngCore + CryptoRng>(
 
 /// Handle APDU commands, returning true if UI should be redrawn
 #[cfg_attr(feature = "noinline", inline(never))]
-fn handle_apdu<RNG: RngCore + CryptoRng>(
+fn handle_apdu<RNG: CryptoRng>(
     engine: &mut Engine<LedgerDriver, RNG>,
     comm: &mut io::Comm,
     ui: &mut Ui,

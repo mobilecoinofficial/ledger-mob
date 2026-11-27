@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 
 use ledger_device_sdk::buttons::ButtonEvent;
 
@@ -33,7 +33,7 @@ impl Progress {
         }
     }
 
-    pub fn render<D: Driver, R: RngCore + CryptoRng>(&mut self, engine: &Engine<D, R>) {
+    pub fn render<D: Driver, R: CryptoRng>(&mut self, engine: &Engine<D, R>) {
         // Resolve message based on engine state
         let message = match engine.state() {
             #[cfg(feature = "summary")]

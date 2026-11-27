@@ -3,7 +3,7 @@ RUSTARGS=--release
 VERSION=$(shell git describe --dirty=+)
 
 # Docker image for building firmware
-BUILD_CONTAINER="ghcr.io/ledgerhq/ledger-app-builder/ledger-app-builder:5.4.1"
+BUILD_CONTAINER="ghcr.io/ledgerhq/ledger-app-builder/ledger-app-builder:5.7.0"
 
 # Docker image for running speculos
 SPECULOS_CONTAINER="ghcr.io/ledgerhq/speculos:latest"

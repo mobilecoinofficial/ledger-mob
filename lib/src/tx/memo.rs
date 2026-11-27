@@ -11,7 +11,10 @@ use ledger_mob_apdu::{
     tx::{TxMemoSig, TxMemoSign},
 };
 
-use mc_core::{account::{PublicSubaddress, RingCtAddress}, keys::TxOutPublic};
+use mc_core::{
+    account::{PublicSubaddress, RingCtAddress},
+    keys::TxOutPublic,
+};
 use mc_transaction_signer::traits::MemoHmacSigner;
 
 use super::{check_digest, check_state, Error, TransactionHandle};

@@ -156,30 +156,33 @@ impl TxMemoSig {
 
 #[cfg(test)]
 mod test {
-    use rand::rngs::OsRng;
 
-    use mc_core::{account::Account, consts::DEFAULT_SUBADDRESS_INDEX, subaddress::Subaddress};
+    use mc_core::{
+        account::{Account, RingCtAddress},
+        consts::DEFAULT_SUBADDRESS_INDEX,
+        subaddress::Subaddress,
+    };
     use mc_crypto_keys::{RistrettoPrivate, RistrettoPublic};
     use mc_util_from_random::FromRandom;
 
     use super::*;
     use crate::test::encode_decode_apdu;
 
-    use rand_core::RngCore;
+    use rand_core::Rng;
 
     #[test]
     fn encode_decode_memo_sign_req() {
         let (transaction_private, view_private, spend_private) = (
-            RistrettoPrivate::from_random(&mut OsRng {}),
-            RistrettoPrivate::from_random(&mut OsRng {}),
-            RistrettoPrivate::from_random(&mut OsRng {}),
+            RistrettoPrivate::from_random(&mut rand::rng()),
+            RistrettoPrivate::from_random(&mut rand::rng()),
+            RistrettoPrivate::from_random(&mut rand::rng()),
         );
 
         let target = Account::new(view_private.into(), spend_private.into());
         let target_subaddr = target.subaddress(0);
 
         let mut payload = [0u8; MEMO_PAYLOAD_NO_HMAC];
-        OsRng {}.fill_bytes(&mut payload);
+        rand::rng().fill_bytes(&mut payload);
 
         let apdu = TxMemoSign::new(
             DEFAULT_SUBADDRESS_INDEX,
@@ -198,12 +201,12 @@ mod test {
     #[test]
     fn encode_decode_memo_sig_resp() {
         let mut hmac = [0u8; MEMO_HMAC_LEN];
-        OsRng {}.fill_bytes(&mut hmac);
+        rand::rng().fill_bytes(&mut hmac);
 
         let apdu = TxMemoSig::new(
             TxState::SignMemos,
             0u16,
-            Digest::from_random(&mut OsRng {}),
+            Digest::from_random(&mut rand::rng()),
             hmac,
         );
 

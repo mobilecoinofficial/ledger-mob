@@ -6,7 +6,7 @@
 
 use futures::executor::block_on;
 use log::{debug, info};
-use rand_core::CryptoRngCore;
+use rand_core::CryptoRng;
 
 use ledger_lib::Device;
 
@@ -32,7 +32,7 @@ impl<T: Device> RingSigner for TransactionHandle<T> {
         message: &[u8],
         signable_ring: &SignableInputRing,
         pseudo_output_blinding: Scalar,
-        _rng: &mut dyn CryptoRngCore,
+        _rng: &mut dyn CryptoRng,
     ) -> Result<RingMLSAG, SignerError> {
         // Wrap async to avoid hefty codebase changes
         tokio::task::block_in_place(|| {

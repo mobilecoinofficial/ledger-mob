@@ -399,7 +399,6 @@ mod test {
     use mc_core::consts::CHANGE_SUBADDRESS_INDEX;
     use mc_core::{account::Account, keys::Key, subaddress::Subaddress};
     use mc_transaction_summary::verify_tx_summary;
-    use rand_core::OsRng;
 
     use ledger_mob_tests::transaction::{test, TRANSACTIONS};
 
@@ -422,7 +421,7 @@ mod test {
         #[cfg(feature = "log")]
         debug!("Fetching signing data");
         let (signing_data, summary, unblinding, digest) =
-            req.get_signing_data(&mut OsRng {}).unwrap();
+            req.get_signing_data(&mut rand::rng()).unwrap();
 
         let unblinding_data = unblinding.unwrap();
         let mut extended_message_digest = [0u8; 32];
@@ -434,7 +433,7 @@ mod test {
             &summary,
             &unblinding_data,
             account.view_private_key().clone().inner(),
-            &account.subaddress(CHANGE_SUBADDRESS_INDEX),
+            account.subaddress(CHANGE_SUBADDRESS_INDEX),
         )
         .unwrap();
 

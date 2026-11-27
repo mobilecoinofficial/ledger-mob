@@ -37,25 +37,22 @@ noinline = [ "ledger-mob-core/noinline" ]
 default = [ "applet", "mlsag", "memo", "alloc", "summary", "ident", "noinline" ]
 
 [dependencies]
-ledger_device_sdk = { version = "1.42.2", default-features = false, features=["sys"] }
+ledger_device_sdk = { version = "1.47", default-features = false, features=["sys"] }
 ledger-proto = { version = "0.1.0", default-features = false }
 
-getrandom = { version = "0.2.7", default-features = false, features = [ "custom" ] }
-rand_core = { version = "0.6.3", default-features = false }
-hmac-sha512 = { version = "1.1.2", default-features = false }
+rand_core = { version = "0.10", default-features = false }
 strum = { version = "0.24.1", default-features = false }
 hex_fmt = { version = "0.3.0", default-features = false }
 encdec = { version = "0.10.0", default-features = false }
 emstr = { version = "0.2.0", default-features = false }
-heapless = "0.8.0"
+heapless = "0.9"
 rngcheck = "0.1.1"
 
 mc-core = { version = "7.2", default-features = false }
 ledger-mob-core = { path = "../core", default-features = false }
 
-curve25519-dalek = { version = "4.1.3", default-features = false }
-ed25519-dalek = { version = "2.2.0", default-features = false }
-x25519-dalek = { version = "2.0.0", default-features = false }
+curve25519-dalek = { version = "5", default-features = false }
+ed25519-dalek = { version = "3", default-features = false, features = [ "zeroize" ] }
 
 libc = "0.2.140"
 rlibc = "1.0.0"
@@ -120,8 +117,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("apex_p"
 
 [patch.crates-io]
 
-# Fork and rename to use "OG" dalek-cryptography.
-schnorrkel-og = { git = "https://github.com/mobilecoinfoundation/schnorrkel", rev = "049bf9d30f3bbe072e2ad1b5eefdf0f3c851215e" }
+# curve25519-dalek 5 and rand 0.10 support are not yet published upstream.
+schnorrkel = { git = "https://github.com/mobilecoinfoundation/schnorrkel.git", rev = "65300ab0d2efaf7853f6eaa8cf6930116850e30a" }
+
+# Additional rand 0.10 compatibility patches.
+merlin = { git = "https://github.com/mobilecoinofficial/merlin.git", rev = "0bf3a40f3bc6a7e1fba59988fc3ed563093c69c5" }
+
+# rand_core 0.10 support (fallible LedgerRng), not yet merged upstream
+ledger_device_sdk = { git = "https://github.com/ryan-sentz/ledger-device-rust-sdk", branch = "ryan/update-rand-core" }
 
 # Mobilecoin core patches (replicates workspace level)
 

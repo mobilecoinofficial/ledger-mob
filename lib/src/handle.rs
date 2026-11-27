@@ -12,7 +12,6 @@ use ed25519_dalek::VerifyingKey;
 use ledger_lib::Device;
 use ledger_proto::{ApduBase, ApduReq};
 use log::debug;
-use rand_core::OsRng;
 use tokio::sync::Mutex;
 
 use ledger_mob_apdu::{
@@ -219,13 +218,14 @@ impl<T: Device + Send> DeviceHandle<T> {
     /// Get a TransactionHandle which can be used by external callers to drive
     /// the transaction signing state-machine manually. This is useful for
     /// memo signing.
-    pub async fn transaction_handle(&self,
+    pub async fn transaction_handle(
+        &self,
         account_index: u32,
         num_memos: usize,
         num_rings: usize,
         approval_timeout_s: u32,
     ) -> Result<TransactionHandle<T>, Error> {
-        Ok(TransactionHandle::new(
+        TransactionHandle::new(
             TxConfig {
                 account_index,
                 num_memos,
@@ -235,7 +235,7 @@ impl<T: Device + Send> DeviceHandle<T> {
             },
             self.t.clone(),
         )
-        .await?)
+        .await
     }
 
     /// Sign an unsigned transaction object using the device
@@ -247,20 +247,16 @@ impl<T: Device + Send> DeviceHandle<T> {
     ) -> Result<(Tx, Vec<TxoSynced>), Error> {
         // Start device transaction
         debug!("Starting transaction");
-        let mut signer = self.transaction_handle(
-            account_index,
-            0,
-            unsigned.rings.len(),
-            approval_timeout_s,
-        )
-        .await?;
+        let mut signer = self
+            .transaction_handle(account_index, 0, unsigned.rings.len(), approval_timeout_s)
+            .await?;
 
         // TODO: sign memos (this requires a restructure of UnsignedTx)
 
         // Build the digest for ring signing
         debug!("Building TX digest");
         let (signing_data, summary, unblinding, digest) =
-            unsigned.get_signing_data(&mut OsRng {}).unwrap();
+            unsigned.get_signing_data(&mut rand::rng()).unwrap();
 
         debug!(
             "Using extended digest: {:02x?}",
@@ -278,7 +274,7 @@ impl<T: Device + Send> DeviceHandle<T> {
 
         // Sign rings
         debug!("Executing signing operation");
-        let signature = signing_data.sign(&unsigned.rings, &signer, &mut OsRng {})?;
+        let signature = signing_data.sign(&unsigned.rings, &signer, &mut rand::rng())?;
 
         debug!("Signing complete");
 

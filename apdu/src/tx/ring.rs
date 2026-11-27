@@ -403,7 +403,7 @@ impl TxResponse {
 #[cfg(test)]
 mod test {
     use mc_crypto_ring_signature::Scalar;
-    use rand::{random, rngs::OsRng};
+    use rand::random;
 
     use mc_crypto_keys::{CompressedRistrettoPublic, RistrettoPrivate, RistrettoPublic};
     use mc_util_from_random::FromRandom;
@@ -413,7 +413,7 @@ mod test {
 
     #[test]
     fn encode_decode_tx_ring_init() {
-        let onetime_private_key = RistrettoPrivate::from_random(&mut OsRng {});
+        let onetime_private_key = RistrettoPrivate::from_random(&mut rand::rng());
 
         let apdu = TxRingInit::new(
             random(),
@@ -433,8 +433,8 @@ mod test {
         let mut b = [0u8; 256];
 
         let t = TxSetBlinding {
-            blinding: Scalar::random(&mut OsRng {}),
-            output_blinding: Scalar::random(&mut OsRng {}),
+            blinding: Scalar::random(&mut rand::rng()),
+            output_blinding: Scalar::random(&mut rand::rng()),
         };
 
         encode_decode_apdu(&mut b, &t);
@@ -444,9 +444,9 @@ mod test {
     fn encode_decode_add_txout() {
         let mut b = [0u8; 256];
 
-        let public_key = RistrettoPrivate::from_random(&mut OsRng {});
-        let target_key = RistrettoPrivate::from_random(&mut OsRng {});
-        let commitment = RistrettoPrivate::from_random(&mut OsRng {});
+        let public_key = RistrettoPrivate::from_random(&mut rand::rng());
+        let target_key = RistrettoPrivate::from_random(&mut rand::rng());
+        let commitment = RistrettoPrivate::from_random(&mut rand::rng());
 
         let apdu = TxAddTxOut::new(
             random(),

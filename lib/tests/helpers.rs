@@ -54,8 +54,8 @@ pub async fn setup(seed: Option<String>) -> (GenericDriver, GenericHandle, Ledge
     // Select API level
     // TODO: find a canonical source for these
     let api_level = match model {
-        Model::NanoSP => "26".to_string(),
-        Model::NanoX => "26".to_string(),
+        Model::NanoSP => "27".to_string(),
+        Model::NanoX => "27".to_string(),
         _ => panic!("unsupported model"),
     };
 
@@ -68,7 +68,7 @@ pub async fn setup(seed: Option<String>) -> (GenericDriver, GenericHandle, Ledge
         seed,
         model,
         api_level: Some(api_level),
-        image: Some("ghcr.io/ledgerhq/ledger-app-builder/ledger-app-dev-tools:5.4.7".to_string()),
+        image: Some("ghcr.io/ledgerhq/ledger-app-builder/ledger-app-dev-tools:5.7.0".to_string()),
         //trace: true,
         display: Some(Display::Headless),
         ..Default::default()
