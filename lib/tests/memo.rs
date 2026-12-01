@@ -6,7 +6,7 @@ use ledger_mob_tests::memo;
 use ledger_sim::*;
 
 mod helpers;
-use helpers::setup;
+use helpers::{approve_wallet_sync, setup};
 
 const MNEMONIC: &str = "duck deal pretty pen thunder economy wide common goose fit engine main aisle curtain choose cube claim snake enroll detect brief history float unit";
 
@@ -22,6 +22,25 @@ async fn memo_hmac() -> anyhow::Result<()> {
 
     // Run memo signing test
     memo::hmac(t, mnemonic, 11).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memo_authenticated_sender() -> anyhow::Result<()> {
+    // Generate mnemonic
+    let mnemonic = Mnemonic::from_phrase(MNEMONIC)?;
+    let seed = mnemonic.to_seed("");
+    info!("using mnemonic: '{}'", mnemonic.phrase());
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Run authenticated sender memo signing test
+    memo::authenticated_sender(t, || approve_wallet_sync(&s), mnemonic).await?;
 
     // Exit simulator
     d.exit(s).await?;

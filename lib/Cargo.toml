@@ -45,6 +45,7 @@ ledger-proto = { version = "0.1.0" }
 
 ledger-mob-apdu = { path = "../apdu" }
 
+mc-account-keys = { version = "7.2" }
 mc-core = { version = "7.2", features = ["serde"] }
 mc-crypto-keys = { version = "7.2", default-features = false }
 mc-crypto-ring-signature = { version = "7.2", default-features = false }

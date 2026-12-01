@@ -21,6 +21,8 @@ use crate::Error;
 
 mod key_image;
 mod memo;
+mod memo_signer;
+pub use memo_signer::DeviceMemoSigner;
 mod ring;
 mod subaddress;
 mod summary;
