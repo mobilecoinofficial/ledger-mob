@@ -25,8 +25,9 @@ use ledger_mob_apdu::{
     wallet_keys::{WalletKeyReq, WalletKeyResp},
 };
 
+use mc_account_keys::{PublicAddress, ShortAddressHash};
 use mc_core::{
-    account::{ViewAccount, ViewSubaddress},
+    account::{RingCtAddress, ViewAccount, ViewSubaddress},
     keys::TxOutPublic,
 };
 use mc_crypto_keys::RistrettoPublic;
@@ -37,7 +38,7 @@ use mc_transaction_signer::types::TxoSynced;
 
 use crate::{
     account::AccountHandle,
-    tx::{TransactionHandle, TxConfig},
+    tx::{DeviceMemoSigner, TransactionHandle, TxConfig},
     Error,
 };
 
@@ -238,6 +239,48 @@ impl<T: Device + Send> DeviceHandle<T> {
         .await
     }
 
+    /// Create a [DeviceMemoSigner] for signing authenticated sender memos
+    /// as the provided sender address.
+    ///
+    /// This checks that `sender_address` matches the device subaddress at
+    /// `sender_subaddress_index` (returning [Error::AddressMismatch] if not),
+    /// then starts a device transaction for memo signing. Only the view and
+    /// spend public keys are checked, fog information in the address is
+    /// taken as provided.
+    ///
+    /// Fetching the device subaddress keys requires the device to be
+    /// unlocked, as for [Self::subaddress_keys].
+    pub async fn memo_signer(
+        &mut self,
+        account_index: u32,
+        sender_subaddress_index: u64,
+        sender_address: &PublicAddress,
+        approval_timeout_s: u32,
+    ) -> Result<DeviceMemoSigner<T>, Error> {
+        // Check the device subaddress matches the requested sender address
+        let subaddress = self
+            .subaddress_keys(account_index, sender_subaddress_index)
+            .await?;
+        if *sender_address.view_public_key() != subaddress.view_public_key()
+            || *sender_address.spend_public_key() != subaddress.spend_public_key()
+        {
+            return Err(Error::AddressMismatch);
+        }
+
+        // Start a device transaction for memo signing. The number of memos
+        // is not used by the device, and no rings are signed with this
+        // handle (a new transaction is started to sign the resulting tx).
+        let handle = self
+            .transaction_handle(account_index, 0, 0, approval_timeout_s)
+            .await?;
+
+        Ok(DeviceMemoSigner::new(
+            handle,
+            sender_subaddress_index,
+            ShortAddressHash::from(sender_address),
+        ))
+    }
+
     /// Sign an unsigned transaction object using the device
     pub async fn transaction(
         &mut self,
@@ -251,7 +294,8 @@ impl<T: Device + Send> DeviceHandle<T> {
             .transaction_handle(account_index, 0, unsigned.rings.len(), approval_timeout_s)
             .await?;
 
-        // TODO: sign memos (this requires a restructure of UnsignedTx)
+        // NOTE: memos are signed prior to building the UnsignedTx, in a
+        // separate device transaction, see [crate::tx::DeviceMemoSigner].
 
         // Build the digest for ring signing
         debug!("Building TX digest");

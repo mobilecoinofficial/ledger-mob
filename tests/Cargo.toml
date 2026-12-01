@@ -27,10 +27,12 @@ rand_core = "0.10"
 serde = "1.0.144"
 serde_json = "1.0.95"
 
+mc-account-keys = { version = "7.2" }
 mc-core = { version = "7.2", features = [ "bip39" ] }
 mc-crypto-keys = { version = "7.2", default-features = false }
 mc-crypto-ring-signature = { version = "7.2", default-features = false, features = [ "internals" ] }
 mc-crypto-memo-mac = { version = "7.2", default-features = false }
+mc-transaction-builder = { version = "7.2" }
 mc-transaction-core = { version = "7.2" }
 mc-transaction-extra = { version = "7.2" }
 mc-transaction-signer = { version = "7.2" }

@@ -4,11 +4,11 @@ use log::{debug, info};
 
 use mc_core::slip10::Mnemonic;
 
-use ledger_mob_tests::transaction::{test, TransactionExpectation, TRANSACTIONS};
+use ledger_mob_tests::transaction::{test, test_with_memos, TransactionExpectation, TRANSACTIONS};
 use ledger_sim::*;
 
 mod helpers;
-use helpers::setup;
+use helpers::{approve_wallet_sync, setup};
 
 async fn tx<'a>(v: &TransactionExpectation<'a>, n: usize) -> anyhow::Result<()> {
     // Generate mnemonic
@@ -78,6 +78,35 @@ async fn tx4() -> anyhow::Result<()> {
 
     // Run transaction signing test
     test(t, || approve_tx(&s, 3, BUTTONS_SUMMARY), v).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "summary"), ignore = "requires summary feature to run")]
+async fn tx4_memos() -> anyhow::Result<()> {
+    let v = &TRANSACTIONS[3];
+
+    // Generate mnemonic
+    // NOTE TX MNEMONIC MUST MATCH OBJECT
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+    info!("using mnemonic: '{}'", mnemonic.phrase());
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Run transaction signing test with hardware signed memos
+    test_with_memos(
+        t,
+        || approve_wallet_sync(&s),
+        || approve_tx(&s, 3, BUTTONS_SUMMARY),
+        v,
+    )
+    .await?;
 
     // Exit simulator
     d.exit(s).await?;

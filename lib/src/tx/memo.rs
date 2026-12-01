@@ -13,7 +13,7 @@ use ledger_mob_apdu::{
 
 use mc_core::{
     account::{PublicSubaddress, RingCtAddress},
-    keys::TxOutPublic,
+    keys::{SubaddressViewPublic, TxOutPublic},
 };
 use mc_transaction_signer::traits::MemoHmacSigner;
 
@@ -39,7 +39,7 @@ impl<T: Device> MemoHmacSigner for TransactionHandle<T> {
                 self.memo_sign(
                     sender_subaddress_index,
                     tx_public_key,
-                    target_subaddress,
+                    &target_subaddress.view_public_key(),
                     memo_type,
                     memo_data_sans_hmac,
                 )
@@ -51,14 +51,16 @@ impl<T: Device> MemoHmacSigner for TransactionHandle<T> {
 
 impl<T: Device> TransactionHandle<T> {
     /// Asynchronously compute the HMAC signature for the provided memo
-    /// and target address.
+    /// and target subaddress view public key.
     ///
-    /// See [MemoHmacSigner] for the public blocking API.
+    /// See [MemoHmacSigner] and
+    /// [DeviceMemoSigner][super::DeviceMemoSigner] for the public blocking
+    /// APIs.
     pub async fn memo_sign(
         &self,
         sender_subaddress_index: u64,
         tx_public_key: &TxOutPublic,
-        target_subaddress: PublicSubaddress,
+        target_view_public: &SubaddressViewPublic,
         memo_type: &[u8; 2],
         memo_data_sans_hmac: &[u8; 48],
     ) -> Result<[u8; 16], Error> {
@@ -76,7 +78,7 @@ impl<T: Device> TransactionHandle<T> {
         let tx_memo_sign = TxMemoSign::new(
             sender_subaddress_index,
             tx_public_key.clone(),
-            target_subaddress.view_public_key(),
+            target_view_public.clone(),
             *memo_type,
             *memo_data_sans_hmac,
         );
