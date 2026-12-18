@@ -9,7 +9,7 @@ use core::ptr::addr_of_mut;
 
 use heapless::Vec;
 use ledger_mob_apdu::tx::TxOnetimeKey;
-use rand_core::{CryptoRngCore, OsRng};
+use rand_core::CryptoRng;
 use strum::{Display, EnumIter, EnumString, EnumVariantNames};
 use zeroize::Zeroize;
 
@@ -122,7 +122,7 @@ impl State {
 
 /// [Engine] provides hardware-independent support for MobileCoin wallet operations
 ///
-pub struct Engine<DRV: Driver, RNG: CryptoRngCore = OsRng> {
+pub struct Engine<DRV: Driver, RNG: CryptoRng> {
     state: State,
     unlocked: bool,
 
@@ -153,15 +153,20 @@ impl<T: Driver> Driver for &mut T {
     }
 }
 
-impl<DRV: Driver> Engine<DRV> {
+/// Default system RNG for [`Engine`] instances (requires `std` feature)
+#[cfg(feature = "std")]
+pub type DefaultRng = rand_core::UnwrapErr<getrandom::SysRng>;
+
+#[cfg(feature = "std")]
+impl<DRV: Driver> Engine<DRV, DefaultRng> {
     /// Create a new transaction engine instance with the provided driver,
-    /// using the default [OsRng]
+    /// using the system RNG ([DefaultRng])
     pub const fn new(drv: DRV) -> Self {
-        Self::new_with_rng(drv, OsRng {})
+        Self::new_with_rng(drv, rand_core::UnwrapErr(getrandom::SysRng))
     }
 }
 
-impl<DRV: Driver, RNG: CryptoRngCore> Engine<DRV, RNG> {
+impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
     /// Create a new transaction engine instance with the provided driver and rng
     pub const fn new_with_rng(drv: DRV, rng: RNG) -> Self {
         Self {
@@ -1100,8 +1105,6 @@ mod test {
     extern crate std;
 
     use core::mem::MaybeUninit;
-
-    use rand_core::OsRng;
     use strum::IntoEnumIterator;
 
     use mc_core::{account::RingCtAddress, subaddress::Subaddress};
@@ -1117,7 +1120,7 @@ mod test {
     use ledger_mob_tests::mlsag::RingMLSAGParameters;
 
     lazy_static::lazy_static! {
-        pub static ref PRIVATE_KEY: RistrettoPrivate = RistrettoPrivate::from_random(&mut OsRng{});
+        pub static ref PRIVATE_KEY: RistrettoPrivate = RistrettoPrivate::from_random(&mut rand::rng());
 
         /// Mocked out test values, only for state tests
         pub static ref TESTS: [(State, Event); 4] = [
@@ -1127,7 +1130,7 @@ mod test {
 
             (State::Ready, Event::TxRingInit{ ring_size: RING_SIZE as u8, value: 100, token_id: 10, real_index: 3, subaddress_index: 8, onetime_private_key: None }),
 
-            (State::SignRing(RingState::Init), Event::TxSetBlinding{ blinding: Scalar::random(&mut OsRng{}), output_blinding: Scalar::random(&mut OsRng{})}),
+            (State::SignRing(RingState::Init), Event::TxSetBlinding{ blinding: Scalar::random(&mut rand::rng()), output_blinding: Scalar::random(&mut rand::rng())}),
 
             #[cfg(nyet)]
             (State::BuildRing, Event::TxAddTxout(ReducedTxOut{
@@ -1183,7 +1186,7 @@ mod test {
     }
 
     /// Setup an engine with a blind transaction pending approval
-    fn pending_engine(message: &[u8]) -> Engine<TestDriver> {
+    fn pending_engine(message: &[u8]) -> Engine<TestDriver, DefaultRng> {
         let mut e = Engine::new(TestDriver::new());
 
         e.update(&Event::TxInit {

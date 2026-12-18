@@ -1,7 +1,7 @@
 // Copyright (c) 2022-2023 The MobileCoin Foundation
 
 use encdec::{DecodeOwned, Encode};
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 use sha2::{Digest, Sha512_256};
 
 use super::Event;
@@ -54,7 +54,7 @@ impl TxDigest {
 
     /// Reset transaction digest with from random seed
     #[inline(never)]
-    pub fn from_random<R: RngCore + CryptoRng>(rng: &mut R) -> Self {
+    pub fn from_random<R: CryptoRng>(rng: &mut R) -> Self {
         let mut b = [0u8; 32];
         rng.fill_bytes(&mut b);
 

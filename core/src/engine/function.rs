@@ -254,7 +254,6 @@ mod test {
     use mc_transaction_types::BlockVersion;
     use mc_util_from_random::FromRandom;
     use rand::random;
-    use rand_core::OsRng;
 
     use super::Function;
 
@@ -266,12 +265,12 @@ mod test {
     // Set function container to summary generator mode
     fn summary_init(f: &mut Function) {
         let account = Account::new(
-            RistrettoPrivate::from_random(&mut OsRng {}).into(),
-            RistrettoPrivate::from_random(&mut OsRng {}).into(),
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
         );
 
-        let change_view_private = RistrettoPrivate::from_random(&mut OsRng {});
-        let change_spend_private = RistrettoPrivate::from_random(&mut OsRng {});
+        let change_view_private = RistrettoPrivate::from_random(&mut rand::rng());
+        let change_spend_private = RistrettoPrivate::from_random(&mut rand::rng());
         let change = PublicSubaddress {
             view_public: RistrettoPublic::from(&change_view_private).into(),
             spend_public: RistrettoPublic::from(&change_spend_private).into(),
@@ -291,13 +290,13 @@ mod test {
     // Set function container to ring signing mode
     fn ring_init(f: &mut Function) {
         let account = Account::new(
-            RistrettoPrivate::from_random(&mut OsRng {}).into(),
-            RistrettoPrivate::from_random(&mut OsRng {}).into(),
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
         );
 
-        let change_spend_private = RistrettoPrivate::from_random(&mut OsRng {});
+        let change_spend_private = RistrettoPrivate::from_random(&mut rand::rng());
 
-        let onetime_private_key = RistrettoPrivate::from_random(&mut OsRng {});
+        let onetime_private_key = RistrettoPrivate::from_random(&mut rand::rng());
 
         f.ring_signer_init(
             11,

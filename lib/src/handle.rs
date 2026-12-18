@@ -12,7 +12,6 @@ use ed25519_dalek::VerifyingKey;
 use ledger_lib::Device;
 use ledger_proto::{ApduBase, ApduReq};
 use log::debug;
-use rand_core::OsRng;
 use tokio::sync::Mutex;
 
 use ledger_mob_apdu::{
@@ -241,7 +240,7 @@ impl<T: Device + Send> DeviceHandle<T> {
         // Build the digest for ring signing
         debug!("Building TX digest");
         let (signing_data, summary, unblinding, digest) =
-            unsigned.get_signing_data(&mut OsRng {}).unwrap();
+            unsigned.get_signing_data(&mut rand::rng()).unwrap();
 
         debug!(
             "Using extended digest: {:02x?}",
@@ -259,7 +258,7 @@ impl<T: Device + Send> DeviceHandle<T> {
 
         // Sign rings
         debug!("Executing signing operation");
-        let signature = signing_data.sign(&unsigned.rings, &signer, &mut OsRng {})?;
+        let signature = signing_data.sign(&unsigned.rings, &signer, &mut rand::rng())?;
 
         debug!("Signing complete");
 

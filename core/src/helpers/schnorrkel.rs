@@ -8,12 +8,9 @@ use mc_core::keys::SubaddressViewPrivate;
 use mc_crypto_digestible::MerlinTranscript;
 use mc_crypto_keys::{RistrettoPrivate, RistrettoSignature};
 
-use rand_core::{
-    block::{BlockRng, BlockRngCore},
-    SeedableRng,
-};
-use rand_hc::Hc128Core;
-use schnorrkel_og::{context::attach_rng, SecretKey as SchnorrkelPrivate};
+use rand_core::SeedableRng;
+use rand_hc::Hc128Rng;
+use schnorrkel::{context::attach_rng, SecretKey as SchnorrkelPrivate};
 
 // Create a deterministic nonce using a merlin transcript. See this crate's
 // README for a security statement.
@@ -52,39 +49,16 @@ fn schnorrkel_sign(
     let keypair = secret_key.to_keypair();
 
     // SigningContext provides domain separation for signature
-    let mut t = MerlinTranscript::new(b"SigningContext");
-    t.append_message(b"", context);
-    t.append_message(b"sign-bytes", message);
+    let t = schnorrkel::signing_context(context).bytes(message);
     // NOTE: This signature is deterministic due to using the above nonce as the rng
     // seed
 
-    // Setup HC128 RNG core
-    let mut core = Hc128Core::from_seed(nonce);
-
-    // Wrap this in BlockRng
-    // using a pointer container to avoid further stack allocation
-    let container = Hc128CoreContainer(&mut core);
-    let mut csprng = BlockRng::new(container);
+    // Setup HC128 RNG, passed by reference to avoid further stack allocation
+    let mut csprng = Hc128Rng::from_seed(nonce);
 
     let mut transcript = attach_rng(t, &mut csprng);
     RistrettoSignature::from(keypair.sign(&mut transcript))
 }
-
-/// Wrapper allowing [Hc128Core] reference to implement [BlockRngCore],
-///  working around the lack of a blanket [BlockRngCore] impl
-/// for `&mut T` where `T: BlockRngCore`.
-struct Hc128CoreContainer<'a>(&'a mut Hc128Core);
-
-impl<'a> BlockRngCore for Hc128CoreContainer<'a> {
-    type Item = u32;
-    type Results = [u32; 16];
-
-    fn generate(&mut self, results: &mut Self::Results) {
-        self.0.generate(results);
-    }
-}
-
-impl<'a> rand_core::CryptoRng for Hc128CoreContainer<'a> {}
 
 /// Canonical signing context byte string
 const CONTEXT: &[u8] = b"Fog authority signature";
@@ -105,7 +79,6 @@ mod test {
     use mc_crypto_keys::RistrettoPublic;
     use mc_fog_sig_authority::{Signer, Verifier};
     use mc_util_from_random::FromRandom;
-    use rand_core::OsRng;
 
     use ledger_mob_apdu::tx::FogId;
 
@@ -122,7 +95,7 @@ mod test {
     #[test]
     fn schnorrkel_sign_verify() {
         for _i in 0..10 {
-            let k = RistrettoPrivate::from_random(&mut OsRng {});
+            let k = RistrettoPrivate::from_random(&mut rand::rng());
             let p = RistrettoPublic::from(&k);
             let spki = FogId::MobMain.spki();
 
@@ -145,7 +118,7 @@ mod test {
             for _i in 0..10 {
                 // Create random account with fog info
                 let spki = f.spki();
-                let a = AccountKey::random(&mut OsRng {}).with_fog(f.url(), "", spki);
+                let a = AccountKey::random(&mut rand::rng()).with_fog(f.url(), "", spki);
 
                 // Using the default subaddress
                 let subaddr = a.subaddress(DEFAULT_SUBADDRESS_INDEX);

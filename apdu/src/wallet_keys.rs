@@ -101,7 +101,6 @@ mod test {
     use mc_util_from_random::FromRandom;
 
     use rand::random;
-    use rand_core::OsRng;
 
     use super::*;
     use crate::test::encode_decode_apdu;
@@ -117,8 +116,8 @@ mod test {
     #[test]
     fn wallet_keys_ans_apdu() {
         let (view_private, spend_private) = (
-            RistrettoPrivate::from_random(&mut OsRng {}),
-            RistrettoPrivate::from_random(&mut OsRng {}),
+            RistrettoPrivate::from_random(&mut rand::rng()),
+            RistrettoPrivate::from_random(&mut rand::rng()),
         );
 
         let apdu = WalletKeyResp::new(
