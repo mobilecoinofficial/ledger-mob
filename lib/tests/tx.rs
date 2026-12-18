@@ -4,6 +4,11 @@ use log::{debug, info};
 
 use mc_core::slip10::Mnemonic;
 
+use ledger_lib::Device;
+use ledger_mob_apdu::{
+    state::TxState,
+    tx::{TxComplete, TxInfo, TxInfoReq, TxInit},
+};
 use ledger_mob_tests::transaction::{test, test_with_memos, TransactionExpectation, TRANSACTIONS};
 use ledger_sim::*;
 
@@ -107,6 +112,57 @@ async fn tx4_memos() -> anyhow::Result<()> {
         v,
     )
     .await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check a transaction started while a completion message is displayed
+/// is not reset when that message times out.
+///
+/// The host resets a prior session with `TxComplete` then immediately
+/// issues `TxInit`, the `Transaction Complete` message from the former
+/// must not reset the latter when it is dismissed.
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_init_survives_message_timeout() -> anyhow::Result<()> {
+    let mut buff = [0u8; 256];
+    let timeout = Duration::from_secs(1);
+
+    // Setup simulator
+    let (d, s, mut t) = setup(None).await;
+
+    // Start a transaction
+    let r = t
+        .request::<TxInfo>(TxInit::new(0, 1), &mut buff, timeout)
+        .await?;
+    assert_eq!(r.state, TxState::SignMemos);
+
+    // Complete this, displaying the completion message
+    let r = t.request::<TxInfo>(TxComplete, &mut buff, timeout).await?;
+    assert_eq!(r.state, TxState::TxComplete);
+
+    // Start a new transaction while the message is displayed
+    let r = t
+        .request::<TxInfo>(TxInit::new(0, 1), &mut buff, timeout)
+        .await?;
+    assert_eq!(r.state, TxState::SignMemos);
+
+    // Wait for the message to time out (see `MESSAGE_TIMEOUT_S` in fw)
+    tokio::time::sleep(Duration::from_secs(7)).await;
+
+    // The new transaction must still be in progress
+    let r = t.request::<TxInfo>(TxInfoReq, &mut buff, timeout).await?;
+    assert_eq!(
+        r.state,
+        TxState::SignMemos,
+        "transaction reset by message timeout"
+    );
+
+    // Complete transaction
+    let r = t.request::<TxInfo>(TxComplete, &mut buff, timeout).await?;
+    assert_eq!(r.state, TxState::TxComplete);
 
     // Exit simulator
     d.exit(s).await?;
