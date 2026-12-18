@@ -185,15 +185,21 @@ impl<T: Device + Send> DeviceHandle<T> {
 
         // Poll on app unlock state
         for i in 0..self.user_timeout_s {
-            let info = self.app_info().await?;
-            match info.flags.contains(AppFlags::UNLOCKED) {
-                true => break,
-                false if i == self.user_timeout_s - 1 => return Err(Error::UserTimeout),
-                false => {
-                    debug!("Waiting for user approval: {}s", i);
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
+            match self.app_info().await {
+                Ok(info) if info.flags.contains(AppFlags::UNLOCKED) => break,
+                Ok(_) => (),
+                // The device refuses commands while the approval screen is
+                // displayed, this means we are still waiting on the user.
+                Err(e) if is_command_not_accepted(&e) => (),
+                Err(e) => return Err(e),
             }
+
+            if i == self.user_timeout_s - 1 {
+                return Err(Error::UserTimeout);
+            }
+
+            debug!("Waiting for user approval: {}s", i);
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
 
         // Re-issue request
@@ -412,5 +418,34 @@ impl<T: Device + Send> Device for DeviceHandle<T> {
         timeout: Duration,
     ) -> Result<RESP, ledger_lib::Error> {
         self.t.lock().await.request(request, buff, timeout).await
+    }
+}
+
+/// Status word returned by the device for a command received while it is busy
+/// with another one, for example while an approval screen is displayed.
+const SW_COMMAND_NOT_ACCEPTED: (u8, u8) = (0x69, 0x01);
+
+/// Check whether an error is the device refusing a command because it is busy.
+fn is_command_not_accepted(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Transport(ledger_lib::Error::UnknownStatus(a, b))
+            if (*a, *b) == SW_COMMAND_NOT_ACCEPTED
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_not_accepted_is_detected() {
+        let busy = Error::Transport(ledger_lib::Error::UnknownStatus(0x69, 0x01));
+        assert!(is_command_not_accepted(&busy));
+
+        // Other status words and other errors are still fatal.
+        let other = Error::Transport(ledger_lib::Error::UnknownStatus(0x6d, 0x0c));
+        assert!(!is_command_not_accepted(&other));
+        assert!(!is_command_not_accepted(&Error::UserTimeout));
     }
 }
