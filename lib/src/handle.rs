@@ -25,8 +25,9 @@ use ledger_mob_apdu::{
     wallet_keys::{WalletKeyReq, WalletKeyResp},
 };
 
+use mc_account_keys::{PublicAddress, ShortAddressHash};
 use mc_core::{
-    account::{ViewAccount, ViewSubaddress},
+    account::{RingCtAddress, ViewAccount, ViewSubaddress},
     keys::TxOutPublic,
 };
 use mc_crypto_keys::RistrettoPublic;
@@ -37,7 +38,7 @@ use mc_transaction_signer::types::TxoSynced;
 
 use crate::{
     account::AccountHandle,
-    tx::{TransactionHandle, TxConfig},
+    tx::{DeviceMemoSigner, TransactionHandle, TxConfig},
     Error,
 };
 
@@ -184,15 +185,21 @@ impl<T: Device + Send> DeviceHandle<T> {
 
         // Poll on app unlock state
         for i in 0..self.user_timeout_s {
-            let info = self.app_info().await?;
-            match info.flags.contains(AppFlags::UNLOCKED) {
-                true => break,
-                false if i == self.user_timeout_s - 1 => return Err(Error::UserTimeout),
-                false => {
-                    debug!("Waiting for user approval: {}s", i);
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
+            match self.app_info().await {
+                Ok(info) if info.flags.contains(AppFlags::UNLOCKED) => break,
+                Ok(_) => (),
+                // The device refuses commands while the approval screen is
+                // displayed, this means we are still waiting on the user.
+                Err(e) if is_command_not_accepted(&e) => (),
+                Err(e) => return Err(e),
             }
+
+            if i == self.user_timeout_s - 1 {
+                return Err(Error::UserTimeout);
+            }
+
+            debug!("Waiting for user approval: {}s", i);
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
 
         // Re-issue request
@@ -238,6 +245,48 @@ impl<T: Device + Send> DeviceHandle<T> {
         .await
     }
 
+    /// Create a [DeviceMemoSigner] for signing authenticated sender memos
+    /// as the provided sender address.
+    ///
+    /// This checks that `sender_address` matches the device subaddress at
+    /// `sender_subaddress_index` (returning [Error::AddressMismatch] if not),
+    /// then starts a device transaction for memo signing. Only the view and
+    /// spend public keys are checked, fog information in the address is
+    /// taken as provided.
+    ///
+    /// Fetching the device subaddress keys requires the device to be
+    /// unlocked, as for [Self::subaddress_keys].
+    pub async fn memo_signer(
+        &mut self,
+        account_index: u32,
+        sender_subaddress_index: u64,
+        sender_address: &PublicAddress,
+        approval_timeout_s: u32,
+    ) -> Result<DeviceMemoSigner<T>, Error> {
+        // Check the device subaddress matches the requested sender address
+        let subaddress = self
+            .subaddress_keys(account_index, sender_subaddress_index)
+            .await?;
+        if *sender_address.view_public_key() != subaddress.view_public_key()
+            || *sender_address.spend_public_key() != subaddress.spend_public_key()
+        {
+            return Err(Error::AddressMismatch);
+        }
+
+        // Start a device transaction for memo signing. The number of memos
+        // is not used by the device, and no rings are signed with this
+        // handle (a new transaction is started to sign the resulting tx).
+        let handle = self
+            .transaction_handle(account_index, 0, 0, approval_timeout_s)
+            .await?;
+
+        Ok(DeviceMemoSigner::new(
+            handle,
+            sender_subaddress_index,
+            ShortAddressHash::from(sender_address),
+        ))
+    }
+
     /// Sign an unsigned transaction object using the device
     pub async fn transaction(
         &mut self,
@@ -251,7 +300,8 @@ impl<T: Device + Send> DeviceHandle<T> {
             .transaction_handle(account_index, 0, unsigned.rings.len(), approval_timeout_s)
             .await?;
 
-        // TODO: sign memos (this requires a restructure of UnsignedTx)
+        // NOTE: memos are signed prior to building the UnsignedTx, in a
+        // separate device transaction, see [crate::tx::DeviceMemoSigner].
 
         // Build the digest for ring signing
         debug!("Building TX digest");
@@ -368,5 +418,34 @@ impl<T: Device + Send> Device for DeviceHandle<T> {
         timeout: Duration,
     ) -> Result<RESP, ledger_lib::Error> {
         self.t.lock().await.request(request, buff, timeout).await
+    }
+}
+
+/// Status word returned by the device for a command received while it is busy
+/// with another one, for example while an approval screen is displayed.
+const SW_COMMAND_NOT_ACCEPTED: (u8, u8) = (0x69, 0x01);
+
+/// Check whether an error is the device refusing a command because it is busy.
+fn is_command_not_accepted(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Transport(ledger_lib::Error::UnknownStatus(a, b))
+            if (*a, *b) == SW_COMMAND_NOT_ACCEPTED
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_not_accepted_is_detected() {
+        let busy = Error::Transport(ledger_lib::Error::UnknownStatus(0x69, 0x01));
+        assert!(is_command_not_accepted(&busy));
+
+        // Other status words and other errors are still fatal.
+        let other = Error::Transport(ledger_lib::Error::UnknownStatus(0x6d, 0x0c));
+        assert!(!is_command_not_accepted(&other));
+        assert!(!is_command_not_accepted(&Error::UserTimeout));
     }
 }
