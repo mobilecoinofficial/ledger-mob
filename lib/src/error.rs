@@ -81,6 +81,10 @@ pub enum Error {
     #[error("Ring signer error: {0}")]
     RingSigner(mc_crypto_ring_signature::Error),
 
+    /// Provided address does not match the device subaddress
+    #[error("Address does not match device subaddress")]
+    AddressMismatch,
+
     /// Unknown (TEMPORARY)
     /// TODO: remove once ledger_transport_tcp is updated / fixed
     #[error("Unknown error")]

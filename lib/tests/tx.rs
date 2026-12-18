@@ -4,11 +4,16 @@ use log::{debug, info};
 
 use mc_core::slip10::Mnemonic;
 
-use ledger_mob_tests::transaction::{test, TransactionExpectation, TRANSACTIONS};
+use ledger_lib::Device;
+use ledger_mob_apdu::{
+    state::TxState,
+    tx::{TxComplete, TxInfo, TxInfoReq, TxInit},
+};
+use ledger_mob_tests::transaction::{test, test_with_memos, TransactionExpectation, TRANSACTIONS};
 use ledger_sim::*;
 
 mod helpers;
-use helpers::setup;
+use helpers::{approve_wallet_sync, setup};
 
 async fn tx<'a>(v: &TransactionExpectation<'a>, n: usize) -> anyhow::Result<()> {
     // Generate mnemonic
@@ -78,6 +83,86 @@ async fn tx4() -> anyhow::Result<()> {
 
     // Run transaction signing test
     test(t, || approve_tx(&s, 3, BUTTONS_SUMMARY), v).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "summary"), ignore = "requires summary feature to run")]
+async fn tx4_memos() -> anyhow::Result<()> {
+    let v = &TRANSACTIONS[3];
+
+    // Generate mnemonic
+    // NOTE TX MNEMONIC MUST MATCH OBJECT
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+    info!("using mnemonic: '{}'", mnemonic.phrase());
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Run transaction signing test with hardware signed memos
+    test_with_memos(
+        t,
+        || approve_wallet_sync(&s),
+        || approve_tx(&s, 3, BUTTONS_SUMMARY),
+        v,
+    )
+    .await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check a transaction started while a completion message is displayed
+/// is not reset when that message times out.
+///
+/// The host resets a prior session with `TxComplete` then immediately
+/// issues `TxInit`, the `Transaction Complete` message from the former
+/// must not reset the latter when it is dismissed.
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_init_survives_message_timeout() -> anyhow::Result<()> {
+    let mut buff = [0u8; 256];
+    let timeout = Duration::from_secs(1);
+
+    // Setup simulator
+    let (d, s, mut t) = setup(None).await;
+
+    // Start a transaction
+    let r = t
+        .request::<TxInfo>(TxInit::new(0, 1), &mut buff, timeout)
+        .await?;
+    assert_eq!(r.state, TxState::SignMemos);
+
+    // Complete this, displaying the completion message
+    let r = t.request::<TxInfo>(TxComplete, &mut buff, timeout).await?;
+    assert_eq!(r.state, TxState::TxComplete);
+
+    // Start a new transaction while the message is displayed
+    let r = t
+        .request::<TxInfo>(TxInit::new(0, 1), &mut buff, timeout)
+        .await?;
+    assert_eq!(r.state, TxState::SignMemos);
+
+    // Wait for the message to time out (see `MESSAGE_TIMEOUT_S` in fw)
+    tokio::time::sleep(Duration::from_secs(7)).await;
+
+    // The new transaction must still be in progress
+    let r = t.request::<TxInfo>(TxInfoReq, &mut buff, timeout).await?;
+    assert_eq!(
+        r.state,
+        TxState::SignMemos,
+        "transaction reset by message timeout"
+    );
+
+    // Complete transaction
+    let r = t.request::<TxInfo>(TxComplete, &mut buff, timeout).await?;
+    assert_eq!(r.state, TxState::TxComplete);
 
     // Exit simulator
     d.exit(s).await?;
