@@ -2,7 +2,7 @@
 name = "ledger-mob-core"
 description = "MobileCoin hardware wallet engine"
 repository = "https://github.com/mobilecoinofficial/ledger-mob.git"
-version = "0.16.2"
+version = "0.17.0"
 edition = "2021"
 license = "GPL-3.0"
 publish = false
