@@ -124,11 +124,15 @@ clippy-fix:
 
 # Run MIRI checks
 # Notes:
-#   - this requires a patched `mc-crypto-hashes` to disable `simd`
-#   - `cargo clean` must be run to clear non-miri objects
-#   - only specific tests with miri support are enabled
+#   - `std` is required for the `Engine` / RNG setup used by the tests
+#   - software keccak / sha2 backends are forced as miri does not support the
+#     intrinsics used by the accelerated backends (selected on aarch64 hosts)
+#   - only specific tests with miri support are enabled, these are slow under
+#     miri (see the `default-miri` profile in `.config/nextest.toml`)
+MIRI_RUSTFLAGS=--cfg keccak_backend="soft" --cfg sha2_backend="soft"
+
 miri:
-	cd core && cargo miri nextest run --no-default-features --features alloc,mlsag,ident,memo,summary -j4 -- miri_function tx_summary ring_sign test_sign
+	cd core && RUSTFLAGS='$(RUSTFLAGS) $(MIRI_RUSTFLAGS)' cargo miri nextest run --no-default-features --features alloc,mlsag,ident,memo,summary,std -j4 -- miri_function tx_summary ring_sign test_sign
 
 clean:
 	rm -rf target fw/target

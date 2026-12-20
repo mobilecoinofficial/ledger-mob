@@ -14,7 +14,7 @@ use mc_crypto_ring_signature::{
     generators, onetime_keys::recover_onetime_private_key, CurveScalar, KeyImage, MlsagSignCtx,
     MlsagSignParams, PedersenGens, ReducedTxOut, Scalar,
 };
-use rand_core::{CryptoRng, RngCore};
+use rand_core::CryptoRng;
 
 /// Maximum ring size
 pub const RING_SIZE: usize = 11;
@@ -84,9 +84,35 @@ pub struct RingSigner {
 }
 
 /// Ring blindings container
+#[derive(Zeroize)]
 struct Blindings {
     blinding: Scalar,
     output_blinding: Scalar,
+}
+
+/// Zeroize secrets on drop
+///
+/// The key types and [MlsagSignCtx] do not zeroize themselves on drop, so
+/// this is required to clear keys and signing state when the function
+/// context is cleared or replaced.
+impl Drop for RingSigner {
+    fn drop(&mut self) {
+        // NOTE: options are zeroized in place rather than via
+        // `Option::zeroize`, which moves the contents out to the stack
+        // (~1.5k for the signing context)
+        if let Some(k) = self.onetime_private_key.as_mut() {
+            k.zeroize();
+        }
+        self.root_view_private.zeroize();
+        self.subaddress_spend_private.zeroize();
+        if let Some(b) = self.blindings.as_mut() {
+            b.zeroize();
+        }
+        if let Some(ctx) = self.ring_ctx.as_mut() {
+            ctx.zeroize();
+        }
+        self.value.zeroize();
+    }
 }
 
 impl RingSigner {
@@ -154,6 +180,10 @@ impl RingSigner {
             return Err(Error::RingInitFailed);
         }
 
+        // Fallible setup must complete before any field is written, so a
+        // failed init never leaves keys in a partially initialised object
+        let message = Vec::from_slice(message).map_err(|_| Error::InvalidLength)?;
+
         // Per-field init to avoid allocating a whole object just for setup
         // (another stack use minimization hijink)
         addr_of_mut!((*p).state).write(RingState::Init);
@@ -166,8 +196,7 @@ impl RingSigner {
         addr_of_mut!((*p).onetime_private_key).write(onetime_private_key);
 
         addr_of_mut!((*p).value).write(value);
-        addr_of_mut!((*p).message)
-            .write(Vec::from_slice(message).map_err(|_| Error::InvalidLength)?);
+        addr_of_mut!((*p).message).write(message);
         addr_of_mut!((*p).generator).write(generators(token_id));
         addr_of_mut!((*p).blindings).write(None);
         addr_of_mut!((*p).ring_ctx).write(None);
@@ -181,7 +210,7 @@ impl RingSigner {
     pub fn update(
         &mut self,
         evt: &Event,
-        rng: impl RngCore + CryptoRng,
+        rng: impl CryptoRng,
     ) -> Result<(RingState, Output), Error> {
         #[cfg(feature = "log")]
         log::debug!("ring update (state: {:?}): {:?}", self.state, evt);
@@ -314,11 +343,7 @@ impl RingSigner {
 
     /// Internal helper to setup MLSAG
     #[cfg_attr(feature = "noinline", inline(never))]
-    fn ring_init(
-        &mut self,
-        real_txout: &ReducedTxOut,
-        rng: impl RngCore + CryptoRng,
-    ) -> Result<(), Error> {
+    fn ring_init(&mut self, real_txout: &ReducedTxOut, rng: impl CryptoRng) -> Result<(), Error> {
         // Check blindings are loaded
         let blindings = match &self.blindings {
             Some(b) => b,
@@ -477,8 +502,6 @@ impl RingSigner {
 mod test {
     use core::mem::MaybeUninit;
 
-    use rand_core::OsRng;
-
     use mc_core::{account::RingCtAddress, subaddress::Subaddress};
     use mc_crypto_ring_signature::{
         onetime_keys::recover_public_subaddress_spend_key, CompressedCommitment, MlsagVerify,
@@ -540,7 +563,7 @@ mod test {
                     blinding: params.blinding,
                     output_blinding: pseudo_output_blinding,
                 },
-                OsRng {},
+                rand::rng(),
             )
             .expect("Set blinding");
 
@@ -558,7 +581,7 @@ mod test {
             );
 
             let (state, _) = ring_signer
-                .update(&Event::TxAddTxout(i as u8, tx_out.clone()), OsRng {})
+                .update(&Event::TxAddTxout(i as u8, tx_out.clone()), rand::rng())
                 .expect("Failed to add txout");
 
             if n < RING_SIZE - 1 {
@@ -585,7 +608,7 @@ mod test {
 
         // Generate signature
         let (_state, _output) = ring_signer
-            .update(&Event::TxSign, OsRng {})
+            .update(&Event::TxSign, rand::rng())
             .expect("Execute sign");
 
         assert_eq!(
@@ -595,7 +618,7 @@ mod test {
 
         // Fetch key image
         let (_state, output) = ring_signer
-            .update(&Event::TxGetKeyImage, OsRng {})
+            .update(&Event::TxGetKeyImage, rand::rng())
             .expect("Fetch key image");
 
         // Check ring state is complete and key image is valid
@@ -613,7 +636,7 @@ mod test {
 
         for i in 0..RESP_SIZE {
             let (_state, output) = ring_signer
-                .update(&Event::TxGetResponse { index: i as u8 }, OsRng {})
+                .update(&Event::TxGetResponse { index: i as u8 }, rand::rng())
                 .expect("Fetch response");
 
             let r = match output {

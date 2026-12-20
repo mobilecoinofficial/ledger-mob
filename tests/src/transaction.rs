@@ -2,10 +2,9 @@
 
 use std::{sync::Arc, time::Duration};
 
-use bip39::Mnemonic;
+use mc_core::slip10::Mnemonic;
 
 use ledger_lib::Device;
-use rand_core::OsRng;
 use std::future::Future;
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, trace};
@@ -33,7 +32,7 @@ pub struct TransactionExpectation<'a> {
 
 impl<'a> TransactionExpectation<'a> {
     pub fn mnemonic(&self) -> Mnemonic {
-        Mnemonic::from_phrase(self.mnemonic, bip39::Language::English).unwrap()
+        Mnemonic::from_phrase(self.mnemonic).unwrap()
     }
 
     pub fn account(&self) -> Account {
@@ -98,7 +97,8 @@ where
 
     // Build the digest for ring signing
     debug!("Fetching signing data");
-    let (signing_data, summary, unblinding, digest) = req.get_signing_data(&mut OsRng {}).unwrap();
+    let (signing_data, summary, unblinding, digest) =
+        req.get_signing_data(&mut rand::rng()).unwrap();
 
     // Set the message or compute summary depending on block version
     // TODO: is block version the right switch for this..?
@@ -150,7 +150,7 @@ where
     // Execute signing (signs rings etc.)
     debug!("Executing signing operation");
     let signature = signing_data
-        .sign(&req.rings, &signer, &mut OsRng {})
+        .sign(&req.rings, &signer, &mut rand::rng())
         .map_err(|e| anyhow::anyhow!("Ring signing error: {:?}", e))?;
 
     debug!("Signing complete");
@@ -175,7 +175,7 @@ where
     info!("Transaction complete! validating signature");
 
     // Validate generated transaction signature
-    validate_signature(req.block_version, &resp.tx, &mut OsRng {}).unwrap();
+    validate_signature(req.block_version, &resp.tx, &mut rand::rng()).unwrap();
 
     Ok(())
 }

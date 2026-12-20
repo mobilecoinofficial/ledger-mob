@@ -185,17 +185,13 @@ pub fn fetch_encode_device_info(buff: &mut [u8]) -> Result<usize, ApduError> {
 
 // Ensure RNGs are operating as expected
 pub fn test_rng() -> Result<(), rngcheck::Error> {
-    use crate::LedgerRng;
-    use rand_core::OsRng;
-
-    test_rng_internal(LedgerRng {})?;
-    test_rng_internal(OsRng {})?;
+    test_rng_internal(crate::app_rng())?;
 
     Ok(())
 }
 
 // Helper to test a single RNG
-fn test_rng_internal(mut rng: impl rand_core::RngCore) -> Result<(), rngcheck::Error> {
+fn test_rng_internal(mut rng: impl rand_core::Rng) -> Result<(), rngcheck::Error> {
     use rngcheck::{
         helpers::BitIter,
         nist::{nist_freq_block, nist_freq_monobit},

@@ -6,9 +6,9 @@
 
 use std::{future::Future, time::Duration};
 
-use bip39::{Language, Mnemonic, Seed};
 use ed25519_dalek::{Signature, VerifyingKey};
 use ledger_lib::Device;
+use mc_core::slip10::Mnemonic;
 
 use ledger_mob_apdu::{
     ident::{IdentGetReq, IdentResp, IdentSignReq},
@@ -27,11 +27,11 @@ pub struct Vector {
 
 impl Vector {
     pub fn seed(&self) -> [u8; 64] {
-        let m = Mnemonic::from_phrase(self.mnemonic, Language::English).unwrap();
-        let seed = Seed::new(&m, "");
+        let m = Mnemonic::from_phrase(self.mnemonic).unwrap();
+        let seed = m.to_seed("");
 
         let mut b = [0u8; 64];
-        b.copy_from_slice(seed.as_bytes());
+        b.copy_from_slice(&seed);
 
         b
     }

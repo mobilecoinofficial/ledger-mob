@@ -19,13 +19,12 @@ bitflags = "1.3.2"
 byteorder = { version = "1.4.3", default-features = false }
 zeroize = { version = "1.5", default-features = false }
 log = { version = "0.4.17", default-features = false, optional = true }
-heapless = { version = "0.8.0", default-features = false }
-rand_core = { version = "0.6.4", default-features = false, features = [ "getrandom" ] }
+rand_core = { version = "0.10", default-features = false }
 strum = { version = "0.24.1", default-features = false, features = [ "derive" ] }
 encdec = { version = "0.10.0", default-features = false }
 
-curve25519-dalek = { version = "4.1.3", default-features = false }
-sha2 = { version = "0.10.6", default-features = false }
+curve25519-dalek = { version = "5", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 ledger-proto = { version = "0.1.0", default-features = false }
 
@@ -38,6 +37,6 @@ mc-util-from-random = { version = "7.2", default-features = false }
 
 
 [dev-dependencies]
-rand = "0.8.5"
+rand = "0.10"
 log = "0.4.17"
 simplelog = { version = "0.12.0", default-features = false }
