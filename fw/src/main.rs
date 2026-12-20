@@ -171,8 +171,11 @@ extern "C" fn sample_main() {
                     ui.state = UiState::Menu;
                     redraw = true;
 
-                    // Reset engine to init state
-                    engine.reset();
+                    // Reset engine to init state, unless the host has
+                    // since started a new operation (the message is stale)
+                    if engine_done(engine.state()) {
+                        engine.reset();
+                    }
                 }
 
                 // Request pin entry after lock timeout
@@ -201,6 +204,16 @@ extern "C" fn sample_main() {
             redraw = false;
         }
     }
+}
+
+/// Check whether the engine has finished its current operation, so
+/// dismissing a completion message may return it to the init state.
+///
+/// A message can outlive the operation it describes (eg. the host issues
+/// `TxComplete` then immediately `TxInit`), in which case dismissing it
+/// must not reset the operation now in progress.
+fn engine_done(state: State) -> bool {
+    state.is_idle() || state == State::Deny
 }
 
 /// Handle button events, returning true if UI should be redrawn
@@ -292,8 +305,11 @@ fn handle_btn<RNG: CryptoRng>(
         }
         UiState::Message(ref mut a) => {
             a.update(btn).map_exit(|_| {
-                // Reset engine on message clear
-                engine.reset()
+                // Reset engine on message clear, unless the host has
+                // since started a new operation (the message is stale)
+                if engine_done(engine.state()) {
+                    engine.reset()
+                }
             })
         }
         UiState::AppInfo(ref mut a) => a.update(btn),
@@ -482,6 +498,14 @@ fn handle_apdu<RNG: CryptoRng>(
                 ui.state = UiState::message("challenge rejected");
                 render = true;
             }
+        }
+
+        // Clear any stale message (eg. `Transaction Complete`) when a new
+        // transaction is started, so the message timeout cannot outlive
+        // the operation it describes
+        State::BuildMemos(..) | State::SetMessage if ui.state.is_message() => {
+            ui.state = UiState::Menu;
+            render = true;
         }
 
         // Update to progress while loading transaction

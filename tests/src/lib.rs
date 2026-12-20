@@ -19,4 +19,6 @@ pub mod transaction;
 
 pub mod ident;
 
+pub mod util;
+
 pub use ledger_mob::Error;

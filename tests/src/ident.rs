@@ -8,13 +8,20 @@ use std::{future::Future, time::Duration};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use ledger_lib::Device;
-use mc_core::slip10::Mnemonic;
+use mc_account_keys::AccountKey;
+use mc_core::{
+    consts::DEFAULT_SUBADDRESS_INDEX,
+    slip10::{Mnemonic, Slip10KeyGenerator},
+};
 
+use ledger_mob::DeviceHandle;
 use ledger_mob_apdu::{
     ident::{IdentGetReq, IdentResp, IdentSignReq},
     state::TxState,
     tx::{TxInfo, TxInfoReq},
 };
+
+use crate::util::{state, wait_state, Shared};
 
 /// Test vector type for identity derivation and challenge signing
 pub struct Vector {
@@ -125,6 +132,66 @@ where
     let public_key = VerifyingKey::from_bytes(&resp.public_key).unwrap();
     public_key
         .verify_strict(&challenge, &Signature::from(resp.signature))
+        .unwrap();
+
+    Ok(())
+}
+
+/// Test identity requests following an abandoned memo signing session.
+///
+/// Memo signing leaves the device in a non-idle state when the memo signer
+/// is dropped, this must not block later identity requests.
+pub async fn after_memo_signer<T, F, G>(
+    t: T,
+    unlock: impl Fn() -> G,
+    approve: impl Fn() -> F,
+    v: &Vector,
+) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+    G: Future<Output = ()>,
+{
+    // Derive sender address for memo signing
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic).unwrap();
+    let account = AccountKey::from(mnemonic.derive_slip10_key(0));
+    let sender_address = account.subaddress(DEFAULT_SUBADDRESS_INDEX);
+
+    // Setup device handle, with a second handle for observing device state
+    let t = Shared::new(t);
+    let mut watch = t.clone();
+    let mut d = DeviceHandle::from(t);
+
+    // Start a memo signing session, then abandon this
+    let signer =
+        crate::memo::memo_signer(&mut d, unlock, DEFAULT_SUBADDRESS_INDEX, &sender_address).await?;
+    drop(signer);
+
+    assert_eq!(
+        state(&mut watch).await?,
+        TxState::SignMemos,
+        "expected device to remain in memo signing state"
+    );
+
+    // Issue identity request, approving once the prompt is displayed
+    let challenge: [u8; 32] = rand::random();
+    let (r, _) = tokio::join!(d.identity(v.index, v.uri, &challenge), async {
+        if wait_state(&mut watch, TxState::IdentPending, Duration::from_secs(10)).await {
+            watch.exclusive(approve()).await;
+        }
+    });
+    let (public_key, signature) = r?;
+
+    // Check response public key matches expectation
+    assert_eq!(
+        public_key.to_bytes(),
+        v.public_key_bytes(),
+        "public key derivation mismatch"
+    );
+
+    // Check challenge signature
+    public_key
+        .verify_strict(&challenge, &Signature::from(signature))
         .unwrap();
 
     Ok(())

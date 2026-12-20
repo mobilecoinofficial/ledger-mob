@@ -21,6 +21,8 @@ use crate::Error;
 
 mod key_image;
 mod memo;
+mod memo_signer;
+pub use memo_signer::DeviceMemoSigner;
 mod ring;
 mod subaddress;
 mod summary;
@@ -75,10 +77,13 @@ impl<T: Device + Send> TransactionHandle<T> {
     pub async fn new(info: TxConfig, transport: Arc<Mutex<T>>) -> Result<Self, Error> {
         let mut buff = [0u8; 256];
 
-        // Setup transaction
-        let tx_init = TxInit::new(info.account_index, info.num_rings as u8);
         let mut t = transport.lock().await;
 
+        // Ensure we're in the idle state
+        ensure_idle(&mut *t, info.request_timeout).await?;
+
+        // Setup transaction
+        let tx_init = TxInit::new(info.account_index, info.num_rings as u8);
         let r = t
             .request::<TxInfo>(tx_init, &mut buff, info.request_timeout)
             .await?;
@@ -127,6 +132,10 @@ impl<T: Device + Send> TransactionHandle<T> {
     }
 
     /// Await on-device transaction approval
+    ///
+    /// Note: the approval prompt remains on the device if this returns
+    /// [Error::UserTimeout], call [Self::complete] to cancel the pending
+    /// transaction.
     pub async fn await_approval(&mut self, timeout_s: u32) -> Result<(), Error> {
         let mut buff = [0u8; 256];
 
@@ -156,6 +165,9 @@ impl<T: Device + Send> TransactionHandle<T> {
     }
 
     /// Signal transaction completion
+    ///
+    /// This also cancels a transaction that is pending approval (dismissing
+    /// the approval prompt), or otherwise incomplete.
     pub async fn complete(mut self) -> Result<(), Error> {
         let mut buff = [0u8; 256];
 
@@ -165,6 +177,49 @@ impl<T: Device + Send> TransactionHandle<T> {
 
         Ok(())
     }
+}
+
+/// Return the device to an idle state so a new operation can be started,
+/// resetting any incomplete (abandoned) transaction.
+///
+/// This never dismisses a live approval prompt: while a transaction or
+/// identity request is pending approval this returns
+/// [Error::ApprovalPending] and leaves the device untouched, as the prompt
+/// may belong to another handle and can only be resolved by the user (or
+/// cancelled by its owner, see [TransactionHandle::complete]).
+pub(crate) async fn ensure_idle<T: Device + Send>(
+    t: &mut T,
+    request_timeout: Duration,
+) -> Result<(), Error> {
+    let mut buff = [0u8; 256];
+
+    // Fetch the current device state
+    let s = t
+        .request::<TxInfo>(TxInfoReq {}, &mut buff, request_timeout)
+        .await?;
+
+    match s.state {
+        // Already idle, nothing to do
+        TxState::Init => return Ok(()),
+        // Never reset while an approval prompt is displayed
+        TxState::Pending | TxState::IdentPending => return Err(Error::ApprovalPending),
+        _ => (),
+    }
+
+    // Send a TxComplete message to trigger an engine reset
+    // (the TxComplete state is considered idle for the purposes of starting a new
+    // transaction) TODO(ryan): add a reset message to protocol v2
+    let s = t
+        .request::<TxInfo>(TxComplete {}, &mut buff, request_timeout)
+        .await?;
+
+    // If we failed to swap to an idle state, return an error
+    // NOTE: we also check init here because the user can click out of the confirmation screen.
+    if s.state != TxState::TxComplete && s.state != TxState::Init {
+        return Err(Error::InvalidState(s.state, TxState::TxComplete));
+    }
+
+    Ok(())
 }
 
 /// Helper to check state when executing transactions

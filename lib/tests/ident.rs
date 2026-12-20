@@ -4,7 +4,7 @@ use ledger_mob_tests::ident::VECTORS;
 use ledger_sim::*;
 
 mod helpers;
-use helpers::setup;
+use helpers::{approve_wallet_sync, setup};
 
 #[tokio::test(flavor = "multi_thread")]
 #[cfg_attr(not(feature = "ident"), ignore = "requires ident feature to run")]
@@ -21,6 +21,30 @@ async fn mob_ident() -> anyhow::Result<()> {
         // Exit simulator
         d.exit(s).await.expect("Target exit failed");
     }
+
+    Ok(())
+}
+
+/// Identity requests must succeed following an abandoned memo signing session
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "ident"), ignore = "requires ident feature to run")]
+async fn mob_ident_after_memo_signer() -> anyhow::Result<()> {
+    let v = &VECTORS[0];
+
+    // Setup simulator with provided seed
+    let seed = v.seed();
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    ledger_mob_tests::ident::after_memo_signer(
+        t,
+        || approve_wallet_sync(&s),
+        || approve_ident(&s),
+        v,
+    )
+    .await?;
+
+    // Exit simulator
+    d.exit(s).await?;
 
     Ok(())
 }

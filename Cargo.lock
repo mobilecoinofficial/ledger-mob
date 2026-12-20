@@ -2676,6 +2676,7 @@ dependencies = [
  "ledger-proto",
  "ledger-sim",
  "log",
+ "mc-account-keys",
  "mc-core",
  "mc-crypto-keys",
  "mc-crypto-ring-signature",
@@ -2786,6 +2787,7 @@ name = "ledger-mob-tests"
 version = "0.16.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.21.7",
  "bip32",
  "clap",
@@ -2798,10 +2800,13 @@ dependencies = [
  "ledger-lib",
  "ledger-mob",
  "ledger-mob-apdu",
+ "ledger-proto",
+ "mc-account-keys",
  "mc-core",
  "mc-crypto-keys",
  "mc-crypto-memo-mac",
  "mc-crypto-ring-signature",
+ "mc-transaction-builder",
  "mc-transaction-core",
  "mc-transaction-extra",
  "mc-transaction-signer",
@@ -2983,6 +2988,7 @@ dependencies = [
  "mc-fog-sig-authority",
  "mc-util-from-random",
  "mc-util-repr-bytes",
+ "mc-util-serial",
  "prost",
  "rand_core 0.10.1",
  "serde",
@@ -3688,6 +3694,7 @@ name = "mc-util-repr-bytes"
 version = "7.2.2"
 dependencies = [
  "generic-array 1.4.5",
+ "hex_fmt",
  "prost",
  "serde",
 ]

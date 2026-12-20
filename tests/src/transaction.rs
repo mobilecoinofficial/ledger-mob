@@ -9,21 +9,33 @@ use std::future::Future;
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, trace};
 
+use mc_account_keys::AccountKey;
 use mc_core::{
     account::{Account, PublicSubaddress},
-    consts::CHANGE_SUBADDRESS_INDEX,
+    consts::{CHANGE_SUBADDRESS_INDEX, DEFAULT_SUBADDRESS_INDEX},
     slip10::Slip10KeyGenerator,
     subaddress::Subaddress,
 };
-use mc_transaction_core::tx::Tx;
-use mc_transaction_core::validation::validate_signature;
-use mc_transaction_signer::types::{TxSignReq, TxSignResp};
+use mc_crypto_ring_signature::onetime_keys::create_shared_secret;
+use mc_transaction_builder::{
+    DefaultTxOutputsOrdering, RTHMemoBuilder, ReservedSubaddresses, TxBlueprint, TxBlueprintOutput,
+};
+use mc_transaction_core::{tx::Tx, validation::validate_signature, Amount};
+use mc_transaction_extra::{
+    AuthenticatedMemoHmacSigner, AuthenticatedSenderMemo, MemoType, SenderMemoCredential,
+};
+use mc_transaction_signer::types::{TxSignReq, TxSignResp, TxSignSecrets};
 use mc_transaction_summary::verify_tx_summary;
+
+use mc_transaction_extra::UnsignedTx;
 
 use ledger_mob::{
     tx::{TransactionHandle, TxConfig},
-    DeviceHandle,
+    DeviceHandle, Error,
 };
+use ledger_mob_apdu::state::TxState;
+
+use crate::util::{state, wait_state, Shared};
 
 pub struct TransactionExpectation<'a> {
     pub mnemonic: &'a str,
@@ -70,15 +82,167 @@ where
     T: Device + Send,
     F: Future<Output = ()>,
 {
-    // Load account and unsigned transaction
-    let account = tx.account();
-    let change = account.subaddress(CHANGE_SUBADDRESS_INDEX);
+    // Setup device handle
+    let d = Arc::new(Mutex::new(DeviceHandle::from(t)));
+
+    // Sign and validate the unsigned transaction
+    sign(d, approve, &tx.account(), tx.tx_req()).await?;
+
+    Ok(())
+}
+
+/// Test transaction signing with hardware signed authenticated sender memos.
+///
+/// This rebuilds the outputs of the provided transaction using an
+/// [RTHMemoBuilder] with a [ledger_mob::tx::DeviceMemoSigner], checks the resulting memos,
+/// then signs and validates the transaction as for [test].
+pub async fn test_with_memos<'a, T, F, G>(
+    t: T,
+    unlock: impl Fn() -> G,
+    approve: impl Fn() -> F,
+    tx: &TransactionExpectation<'a>,
+) -> anyhow::Result<()>
+where
+    T: Device + Send + 'static,
+    F: Future<Output = ()>,
+    G: Future<Output = ()>,
+{
     let req = tx.tx_req();
 
-    trace!("Request: {:?}", req);
+    // Load account keys
+    let account_key = AccountKey::from(tx.mnemonic().derive_slip10_key(0));
+    let sender_address = account_key.default_subaddress();
+    let change_address = account_key.change_subaddress();
+
+    let unblinding = match &req.secrets {
+        TxSignSecrets::TxOutUnblindingData(u) => u,
+        _ => anyhow::bail!("transaction memos require unblinding data"),
+    };
+
+    // Rebuild transaction blueprint from the unsigned transaction
+    let mut outputs = vec![];
+    for (tx_out, u) in req.tx_prefix.outputs.iter().zip(unblinding.iter()) {
+        let (Some(address), Some(tx_private_key)) = (u.address.clone(), u.tx_private_key) else {
+            anyhow::bail!("missing output address or tx private key");
+        };
+        let amount = Amount::new(u.unmasked_amount.value, u.unmasked_amount.token_id.into());
+
+        outputs.push(if address == change_address {
+            TxBlueprintOutput::Change {
+                change_destination: ReservedSubaddresses::from(&account_key),
+                amount,
+                e_fog_hint: tx_out.e_fog_hint.clone(),
+                tx_private_key,
+            }
+        } else {
+            TxBlueprintOutput::Recipient {
+                recipient: address,
+                amount,
+                e_fog_hint: tx_out.e_fog_hint.clone(),
+                tx_private_key,
+            }
+        });
+    }
+
+    let blueprint = TxBlueprint {
+        inputs: req.tx_prefix.inputs.clone(),
+        rings: req.rings.clone(),
+        outputs,
+        fee: Amount::new(req.tx_prefix.fee, req.tx_prefix.fee_token_id.into()),
+        tombstone_block: req.tx_prefix.tombstone_block,
+        block_version: req.block_version,
+    };
 
     // Setup device handle
-    let d = DeviceHandle::from(t);
+    let mut d = DeviceHandle::from(t);
+
+    // Start a device transaction for memo signing, checking the sender
+    // address against the device
+    info!("Starting memo signing");
+    let signer =
+        crate::memo::memo_signer(&mut d, unlock, DEFAULT_SUBADDRESS_INDEX, &sender_address).await?;
+    let d = Arc::new(Mutex::new(d));
+
+    // Setup memo builder using the device for authenticated sender memos
+    let mut memo_builder = RTHMemoBuilder::default();
+    let signer: Arc<Box<dyn AuthenticatedMemoHmacSigner + Send + Sync>> =
+        Arc::new(Box::new(signer));
+    memo_builder.set_authenticated_sender_hmac_signer(signer);
+    memo_builder.enable_destination_memo();
+
+    // Build unsigned transaction (signs memos, consumes memo builder
+    // and with it the memo signing transaction handle)
+    let unsigned = blueprint
+        .to_unsigned_tx::<DefaultTxOutputsOrdering>(memo_builder)
+        .map_err(|e| anyhow::anyhow!("failed to build unsigned tx: {e:?}"))?;
+
+    // Check memos against those generated using the account private keys
+    let cred = SenderMemoCredential::from(&account_key);
+    let mut sender_memos = 0;
+    for (tx_out, u) in unsigned
+        .tx_prefix
+        .outputs
+        .iter()
+        .zip(unsigned.tx_out_unblinding_data.iter())
+    {
+        let address = u.address.as_ref().unwrap();
+        let shared_secret = create_shared_secret(
+            address.view_public_key(),
+            u.tx_private_key.as_ref().unwrap(),
+        );
+        let memo = MemoType::try_from(&tx_out.decrypt_memo(&shared_secret))
+            .map_err(|e| anyhow::anyhow!("failed to decode memo: {e:?}"))?;
+
+        match memo {
+            MemoType::AuthenticatedSender(m) => {
+                assert_ne!(address, &change_address, "sender memo on change output");
+
+                let expected = AuthenticatedSenderMemo::new(
+                    &cred,
+                    address.view_public_key(),
+                    &tx_out.public_key,
+                )
+                .unwrap();
+                assert_eq!(m, expected, "device signed memo mismatch");
+
+                sender_memos += 1;
+            }
+            MemoType::Destination(_) => {
+                assert_eq!(address, &change_address, "destination memo on payee output");
+            }
+            m => anyhow::bail!("unexpected memo type: {m:?}"),
+        }
+    }
+    assert!(sender_memos > 0, "no authenticated sender memos generated");
+
+    // Sign and validate the transaction including signed memos
+    let req = TxSignReq {
+        account_id: req.account_id,
+        tx_prefix: unsigned.tx_prefix,
+        rings: unsigned.rings,
+        secrets: TxSignSecrets::TxOutUnblindingData(unsigned.tx_out_unblinding_data),
+        block_version: unsigned.block_version,
+    };
+
+    sign(d, approve, &tx.account(), req).await?;
+
+    Ok(())
+}
+
+/// Sign and validate the provided transaction request
+async fn sign<T, F>(
+    d: Arc<Mutex<DeviceHandle<T>>>,
+    approve: impl Fn() -> F,
+    account: &Account,
+    req: TxSignReq,
+) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let change = account.subaddress(CHANGE_SUBADDRESS_INDEX);
+
+    trace!("Request: {:?}", req);
 
     info!("Starting transaction");
 
@@ -91,7 +255,7 @@ where
             request_timeout: Duration::from_millis(500),
             user_timeout: Duration::from_secs(3),
         },
-        Arc::new(Mutex::new(d)),
+        d,
     )
     .await?;
 
@@ -176,6 +340,103 @@ where
 
     // Validate generated transaction signature
     validate_signature(req.block_version, &resp.tx, &mut rand::rng()).unwrap();
+
+    Ok(())
+}
+
+/// Check a new transaction cannot be started while a transaction approval
+/// is pending, and that the attempt does not dismiss the approval prompt.
+pub async fn refuses_pending_approval<T, F>(t: T, approve: impl Fn() -> F) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let d = DeviceHandle::from(t);
+
+    // Start a (blind) transaction and move to the pending approval state
+    let mut pending = d.transaction_handle(0, 0, 1, 3).await?;
+    pending.set_message(&[0xaa; 32]).await?;
+    assert_eq!(state(&mut pending).await?, TxState::Pending);
+
+    // Attempting to start another transaction must fail...
+    let r = d.transaction_handle(0, 0, 1, 3).await;
+    assert!(
+        matches!(r, Err(Error::ApprovalPending)),
+        "expected approval pending, got: {:?}",
+        r.map(|_| ())
+    );
+
+    // ...without cancelling the pending transaction
+    assert_eq!(
+        state(&mut pending).await?,
+        TxState::Pending,
+        "pending approval dismissed by new transaction"
+    );
+
+    // The original transaction can still be approved
+    approve().await;
+    pending.await_approval(10).await?;
+
+    pending.complete().await?;
+
+    Ok(())
+}
+
+/// Check a transaction can be retried following an approval timeout,
+/// without requiring the user to dismiss the stale approval prompt.
+pub async fn retry_after_timeout<'a, T, F>(
+    t: T,
+    approve: impl Fn() -> F,
+    tx: &TransactionExpectation<'a>,
+) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let req = tx.tx_req();
+
+    let unsigned = UnsignedTx {
+        tx_prefix: req.tx_prefix,
+        rings: req.rings,
+        tx_out_unblinding_data: match req.secrets {
+            TxSignSecrets::TxOutUnblindingData(u) => u,
+            _ => anyhow::bail!("transaction summary requires unblinding data"),
+        },
+        block_version: req.block_version,
+    };
+
+    // Setup device handle, with a second handle for observing device state
+    let t = Shared::new(t);
+    let mut watch = t.clone();
+    let mut d = DeviceHandle::from(t);
+
+    // Attempt transaction without approval, this must time out
+    info!("Starting transaction (no approval)");
+    let r = d.transaction(0, 1, unsigned.clone()).await;
+    assert!(
+        matches!(r, Err(Error::UserTimeout)),
+        "expected user timeout, got: {:?}",
+        r.map(|_| ())
+    );
+
+    // The timed out transaction must have been cancelled
+    assert_ne!(
+        state(&mut watch).await?,
+        TxState::Pending,
+        "approval prompt left pending following timeout"
+    );
+
+    // Retry the transaction, approving once the prompt is displayed
+    info!("Retrying transaction");
+    let (r, _) = tokio::join!(d.transaction(0, 20, unsigned.clone()), async {
+        if wait_state(&mut watch, TxState::Pending, Duration::from_secs(20)).await {
+            watch.exclusive(approve()).await;
+        }
+    });
+    let (signed, _txos) = r?;
+
+    // Validate generated transaction signature
+    validate_signature(unsigned.block_version, &signed, &mut rand::rng()).unwrap();
 
     Ok(())
 }
