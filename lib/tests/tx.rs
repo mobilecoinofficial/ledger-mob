@@ -9,7 +9,10 @@ use ledger_mob_apdu::{
     state::TxState,
     tx::{TxComplete, TxInfo, TxInfoReq, TxInit},
 };
-use ledger_mob_tests::transaction::{test, test_with_memos, TransactionExpectation, TRANSACTIONS};
+use ledger_mob_tests::transaction::{
+    refuses_pending_approval, retry_after_timeout, test, test_with_memos, TransactionExpectation,
+    TRANSACTIONS,
+};
 use ledger_sim::*;
 
 mod helpers;
@@ -163,6 +166,46 @@ async fn tx_init_survives_message_timeout() -> anyhow::Result<()> {
     // Complete transaction
     let r = t.request::<TxInfo>(TxComplete, &mut buff, timeout).await?;
     assert_eq!(r.state, TxState::TxComplete);
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check a new transaction cannot replace (or dismiss) one that is pending
+/// approval on the device.
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_init_refuses_pending_approval() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, t) = setup(None).await;
+
+    // Run pending approval test
+    refuses_pending_approval(t, || approve_tx(&s, 10, BUTTONS_BLIND)).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check a transaction can be retried following an approval timeout.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "summary"), ignore = "requires summary feature to run")]
+async fn tx_retry_after_timeout() -> anyhow::Result<()> {
+    let v = &TRANSACTIONS[2];
+
+    // Generate mnemonic
+    // NOTE TX MNEMONIC MUST MATCH OBJECT
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+    info!("using mnemonic: '{}'", mnemonic.phrase());
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Run transaction retry test
+    retry_after_timeout(t, || approve_tx(&s, 11, BUTTONS_SUMMARY), v).await?;
 
     // Exit simulator
     d.exit(s).await?;

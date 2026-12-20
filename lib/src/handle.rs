@@ -38,7 +38,7 @@ use mc_transaction_signer::types::TxoSynced;
 
 use crate::{
     account::AccountHandle,
-    tx::{DeviceMemoSigner, TransactionHandle, TxConfig},
+    tx::{ensure_idle, DeviceMemoSigner, TransactionHandle, TxConfig},
     Error,
 };
 
@@ -288,6 +288,11 @@ impl<T: Device + Send> DeviceHandle<T> {
     }
 
     /// Sign an unsigned transaction object using the device
+    ///
+    /// If this fails after the device transaction has been started (for
+    /// example with [Error::UserTimeout] or [Error::UserDenied]) the device
+    /// transaction is cancelled, dismissing any pending approval prompt, so
+    /// the call can be retried.
     pub async fn transaction(
         &mut self,
         account_index: u32,
@@ -313,18 +318,38 @@ impl<T: Device + Send> DeviceHandle<T> {
             signing_data.mlsag_signing_digest
         );
 
-        // Load transaction summary
-        debug!("Loading tx summary");
-        signer
-            .set_tx_summary(unsigned.block_version, &digest.0, &summary, &unblinding)
-            .await?;
+        let r: Result<_, Error> = async {
+            // Load transaction summary
+            debug!("Loading tx summary");
+            signer
+                .set_tx_summary(unsigned.block_version, &digest.0, &summary, &unblinding)
+                .await?;
 
-        // Await transaction approval
-        signer.await_approval(approval_timeout_s).await?;
+            // Await transaction approval
+            signer.await_approval(approval_timeout_s).await?;
 
-        // Sign rings
-        debug!("Executing signing operation");
-        let signature = signing_data.sign(&unsigned.rings, &signer, &mut rand::rng())?;
+            // Sign rings
+            debug!("Executing signing operation");
+            let signature = signing_data.sign(&unsigned.rings, &signer, &mut rand::rng())?;
+
+            Ok(signature)
+        }
+        .await;
+
+        let signature = match r {
+            Ok(v) => v,
+            Err(e) => {
+                // Cancel the device transaction on failure, so a timed out
+                // approval prompt (or partially complete transaction) is not
+                // left on the device to block the next operation.
+                debug!("Transaction failed ({e}), cancelling");
+                if let Err(e) = signer.complete().await {
+                    debug!("Failed to cancel transaction: {e}");
+                }
+
+                return Err(e);
+            }
+        };
 
         debug!("Signing complete");
 
@@ -359,6 +384,10 @@ impl<T: Device + Send> DeviceHandle<T> {
     }
 
     /// Execute and identity challenge and response
+    ///
+    /// This resets any incomplete device transaction prior to issuing the
+    /// request, and returns [Error::ApprovalPending] if an approval prompt
+    /// is already displayed on the device.
     pub async fn identity(
         &mut self,
         index: u32,
@@ -368,6 +397,14 @@ impl<T: Device + Send> DeviceHandle<T> {
         let mut buff = [0u8; 256];
 
         debug!("Executing identity challenge");
+
+        // Ensure we're in the idle state, identity requests are rejected
+        // while a transaction is in progress (for example, following an
+        // abandoned memo signing session, see [DeviceMemoSigner]).
+        {
+            let mut t = self.t.lock().await;
+            ensure_idle(&mut *t, self.request_timeout()).await?;
+        }
 
         // Issue signing request
         let req = IdentSignReq::new(index, uri, challenge);

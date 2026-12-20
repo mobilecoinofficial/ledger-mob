@@ -27,10 +27,15 @@ use mc_transaction_extra::{
 use mc_transaction_signer::types::{TxSignReq, TxSignResp, TxSignSecrets};
 use mc_transaction_summary::verify_tx_summary;
 
+use mc_transaction_extra::UnsignedTx;
+
 use ledger_mob::{
     tx::{TransactionHandle, TxConfig},
-    DeviceHandle,
+    DeviceHandle, Error,
 };
+use ledger_mob_apdu::state::TxState;
+
+use crate::util::{state, wait_state, Shared};
 
 pub struct TransactionExpectation<'a> {
     pub mnemonic: &'a str,
@@ -335,6 +340,103 @@ where
 
     // Validate generated transaction signature
     validate_signature(req.block_version, &resp.tx, &mut rand::rng()).unwrap();
+
+    Ok(())
+}
+
+/// Check a new transaction cannot be started while a transaction approval
+/// is pending, and that the attempt does not dismiss the approval prompt.
+pub async fn refuses_pending_approval<T, F>(t: T, approve: impl Fn() -> F) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let d = DeviceHandle::from(t);
+
+    // Start a (blind) transaction and move to the pending approval state
+    let mut pending = d.transaction_handle(0, 0, 1, 3).await?;
+    pending.set_message(&[0xaa; 32]).await?;
+    assert_eq!(state(&mut pending).await?, TxState::Pending);
+
+    // Attempting to start another transaction must fail...
+    let r = d.transaction_handle(0, 0, 1, 3).await;
+    assert!(
+        matches!(r, Err(Error::ApprovalPending)),
+        "expected approval pending, got: {:?}",
+        r.map(|_| ())
+    );
+
+    // ...without cancelling the pending transaction
+    assert_eq!(
+        state(&mut pending).await?,
+        TxState::Pending,
+        "pending approval dismissed by new transaction"
+    );
+
+    // The original transaction can still be approved
+    approve().await;
+    pending.await_approval(10).await?;
+
+    pending.complete().await?;
+
+    Ok(())
+}
+
+/// Check a transaction can be retried following an approval timeout,
+/// without requiring the user to dismiss the stale approval prompt.
+pub async fn retry_after_timeout<'a, T, F>(
+    t: T,
+    approve: impl Fn() -> F,
+    tx: &TransactionExpectation<'a>,
+) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let req = tx.tx_req();
+
+    let unsigned = UnsignedTx {
+        tx_prefix: req.tx_prefix,
+        rings: req.rings,
+        tx_out_unblinding_data: match req.secrets {
+            TxSignSecrets::TxOutUnblindingData(u) => u,
+            _ => anyhow::bail!("transaction summary requires unblinding data"),
+        },
+        block_version: req.block_version,
+    };
+
+    // Setup device handle, with a second handle for observing device state
+    let t = Shared::new(t);
+    let mut watch = t.clone();
+    let mut d = DeviceHandle::from(t);
+
+    // Attempt transaction without approval, this must time out
+    info!("Starting transaction (no approval)");
+    let r = d.transaction(0, 1, unsigned.clone()).await;
+    assert!(
+        matches!(r, Err(Error::UserTimeout)),
+        "expected user timeout, got: {:?}",
+        r.map(|_| ())
+    );
+
+    // The timed out transaction must have been cancelled
+    assert_ne!(
+        state(&mut watch).await?,
+        TxState::Pending,
+        "approval prompt left pending following timeout"
+    );
+
+    // Retry the transaction, approving once the prompt is displayed
+    info!("Retrying transaction");
+    let (r, _) = tokio::join!(d.transaction(0, 20, unsigned.clone()), async {
+        if wait_state(&mut watch, TxState::Pending, Duration::from_secs(20)).await {
+            watch.exclusive(approve()).await;
+        }
+    });
+    let (signed, _txos) = r?;
+
+    // Validate generated transaction signature
+    validate_signature(unsigned.block_version, &signed, &mut rand::rng()).unwrap();
 
     Ok(())
 }

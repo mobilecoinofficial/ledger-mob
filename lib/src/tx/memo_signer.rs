@@ -35,6 +35,11 @@ use super::TransactionHandle;
 /// [DeviceHandle::transaction][crate::DeviceHandle::transaction], which
 /// starts a new device transaction.
 ///
+/// The memo signing session is not closed when the signer is dropped (the
+/// memo builders take ownership of the signer, and the protocol has no way
+/// to tie a late close to this session), instead any incomplete session is
+/// reset when the next transaction or identity request is started.
+///
 /// Note: memo signing is blocking and MUST be called from a multi-threaded
 /// tokio context.
 pub struct DeviceMemoSigner<T: Device> {

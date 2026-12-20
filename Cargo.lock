@@ -2787,6 +2787,7 @@ name = "ledger-mob-tests"
 version = "0.16.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.21.7",
  "bip32",
  "clap",
@@ -2799,6 +2800,7 @@ dependencies = [
  "ledger-lib",
  "ledger-mob",
  "ledger-mob-apdu",
+ "ledger-proto",
  "mc-account-keys",
  "mc-core",
  "mc-crypto-keys",
