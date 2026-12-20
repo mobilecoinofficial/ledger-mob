@@ -103,8 +103,10 @@ impl Function {
                 onetime_private_key,
             )
         } {
-            // Clear context and return error
-            self.clear();
+            // Reset context and return error
+            // NOTE: `init` failed so the slot is uninitialised, this must
+            // _not_ call `clear()` as that would drop the stale contents
+            self.inner = FunctionType::None;
 
             return Err(e);
         }
@@ -171,8 +173,10 @@ impl Function {
                 change_subaddress,
             )
         } {
-            // Clear context and return error
-            self.clear();
+            // Reset context and return error
+            // NOTE: `init` failed so the slot is uninitialised, this must
+            // _not_ call `clear()` as that would drop the stale contents
+            self.inner = FunctionType::None;
 
             return Err(e);
         }
@@ -311,6 +315,55 @@ mod test {
         .unwrap();
     }
 
+    // Attempt summarizer init with invalid arguments (no inputs)
+    fn summary_init_fail(f: &mut Function) {
+        let account = Account::new(
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
+        );
+
+        let change_view_private = RistrettoPrivate::from_random(&mut rand::rng());
+        let change_spend_private = RistrettoPrivate::from_random(&mut rand::rng());
+        let change = PublicSubaddress {
+            view_public: RistrettoPublic::from(&change_view_private).into(),
+            spend_public: RistrettoPublic::from(&change_spend_private).into(),
+        };
+
+        assert!(f
+            .summarizer_init(
+                &[0u8; 32],
+                BlockVersion::THREE,
+                1,
+                0,
+                account.view_private_key(),
+                &change,
+            )
+            .is_err());
+    }
+
+    // Attempt ring signer init with invalid arguments (oversized ring)
+    fn ring_init_fail(f: &mut Function) {
+        let account = Account::new(
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
+            RistrettoPrivate::from_random(&mut rand::rng()).into(),
+        );
+
+        let change_spend_private = RistrettoPrivate::from_random(&mut rand::rng());
+
+        assert!(f
+            .ring_signer_init(
+                12,
+                3,
+                account.view_private_key(),
+                &change_spend_private.into(),
+                random(),
+                &random::<[u8; 32]>(),
+                2,
+                None,
+            )
+            .is_err());
+    }
+
     fn clear(f: &mut Function) {
         f.clear();
     }
@@ -320,8 +373,16 @@ mod test {
     fn miri_function_states() {
         let mut f = Function::new();
 
-        // Collect state transition functions
-        let states = &[ident_init, summary_init, ring_init, clear];
+        // Collect state transition functions, including failed inits which
+        // must leave the function empty without dropping an uninitialised slot
+        let states = &[
+            ident_init,
+            summary_init,
+            ring_init,
+            summary_init_fail,
+            ring_init_fail,
+            clear,
+        ];
 
         // Iterate through possible state transitions
         for i in 0..states.len() {

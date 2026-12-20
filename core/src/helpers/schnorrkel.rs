@@ -4,34 +4,120 @@
 //! traits, with modifications to reduce stack use for execution on the ledger.
 //!
 
+use core::convert::Infallible;
+
 use mc_core::keys::SubaddressViewPrivate;
 use mc_crypto_digestible::MerlinTranscript;
 use mc_crypto_keys::{RistrettoPrivate, RistrettoSignature};
 
-use rand_core::SeedableRng;
-use rand_hc::Hc128Rng;
+use rand_core::{
+    block::{BlockRng, Generator},
+    SeedableRng, TryCryptoRng, TryRng,
+};
+use rand_hc::Hc128Core;
 use schnorrkel::{context::attach_rng, SecretKey as SchnorrkelPrivate};
+use zeroize::{zeroize_flat_type, Zeroize, Zeroizing};
+
+/// Pointer container for [Hc128Core], allowing this to be used with
+/// [BlockRng] without a second copy of the (~4k) HC128 state on the stack.
+///
+/// The HC128 state and any buffered output are zeroized when the wrapping
+/// [BlockRng] is dropped.
+struct Hc128CoreRef<'a>(&'a mut Hc128Core);
+
+impl Generator for Hc128CoreRef<'_> {
+    type Output = <Hc128Core as Generator>::Output;
+
+    #[inline]
+    fn generate(&mut self, output: &mut Self::Output) {
+        self.0.generate(output)
+    }
+
+    /// Called on drop of the [BlockRng] output buffer
+    fn drop(&mut self, output: &mut Self::Output) {
+        // Zeroize buffered RNG output
+        output.zeroize();
+
+        // Zeroize HC128 state, derived from the secret nonce
+        // SAFETY: `Hc128Core` is a flat type (`[u32; 1024]` and a `usize`
+        // counter, no pointers or drop glue) for which all-zero is valid
+        unsafe { zeroize_flat_type(self.0 as *mut Hc128Core) }
+    }
+}
+
+/// [Hc128Core] based RNG operating over a reference to the core state,
+/// equivalent to [rand_hc::Hc128Rng]
+struct Hc128RefRng<'a>(BlockRng<Hc128CoreRef<'a>>);
+
+impl<'a> Hc128RefRng<'a> {
+    fn new(core: &'a mut Hc128Core) -> Self {
+        Self(BlockRng::new(Hc128CoreRef(core)))
+    }
+}
+
+impl TryRng for Hc128RefRng<'_> {
+    type Error = Infallible;
+
+    #[inline]
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok(self.0.next_word())
+    }
+
+    #[inline]
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(self.0.next_u64_from_u32())
+    }
+
+    #[inline]
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
+        self.0.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+impl TryCryptoRng for Hc128RefRng<'_> {}
+
+/// Initialise an [Hc128Core] from the provided seed.
+///
+/// [Hc128Core::from_seed] builds the (~4k) state in a temporary before moving
+/// this into place. This must not be inlined so that temporary lives in this
+/// (short lived) frame rather than the caller's, which stays allocated through
+/// the stack-heavy signing operation.
+///
+/// NOTE: the temporary is created within `from_seed` so cannot be zeroized
+/// here, and binding or writing the result via a local or out-pointer adds a
+/// further copy to this frame.
+#[inline(never)]
+fn hc128_init(seed: &[u8; 32]) -> Hc128Core {
+    Hc128Core::from_seed(*seed)
+}
 
 // Create a deterministic nonce using a merlin transcript. See this crate's
 // README for a security statement.
+// The nonce is written to the provided buffer so the caller holds the only
+// copy (and is responsible for zeroizing this).
 #[inline(never)]
-fn schnorrkel_nonce(private_key: &RistrettoPrivate, context: &[u8], message: &[u8]) -> [u8; 32] {
+fn schnorrkel_nonce(
+    private_key: &RistrettoPrivate,
+    context: &[u8],
+    message: &[u8],
+    nonce: &mut [u8; 32],
+) {
     let mut transcript = MerlinTranscript::new(b"SigningNonce");
     transcript.append_message(b"context", context);
     transcript.append_message(b"private", private_key.as_ref());
     transcript.append_message(b"message", message);
-    let mut nonce = [0u8; 32];
-    transcript.challenge_bytes(b"nonce", &mut nonce);
-    nonce
+    transcript.challenge_bytes(b"nonce", nonce);
 }
 
 // Construct a Schnorrkel SecretKey object from ourselves, and our nonce value
 #[inline(never)]
 fn schnorrkel_secret(private_key: &RistrettoPrivate, nonce: &[u8; 32]) -> SchnorrkelPrivate {
-    let mut secret_bytes = [0u8; 64];
+    // Zeroized on drop as this contains the private key and nonce
+    let mut secret_bytes = Zeroizing::new([0u8; 64]);
     secret_bytes[0..32].copy_from_slice(private_key.as_ref());
     secret_bytes[32..64].copy_from_slice(&nonce[..]);
-    SchnorrkelPrivate::from_bytes(&secret_bytes).unwrap()
+    SchnorrkelPrivate::from_bytes(&secret_bytes[..]).unwrap()
 }
 
 #[inline(never)]
@@ -42,22 +128,31 @@ fn schnorrkel_sign(
 ) -> RistrettoSignature {
     // Create a deterministic nonce using a merlin transcript. See this crate's
     // README for a security statement.
-    let nonce = schnorrkel_nonce(private_key, context, message);
+    // (zeroized on drop)
+    let mut nonce = Zeroizing::new([0u8; 32]);
+    schnorrkel_nonce(private_key, context, message, &mut nonce);
 
     // Construct a Schnorrkel SecretKey object from ourselves, and our nonce value
+    // NOTE: this is used in place rather than converted to a `Keypair`, as
+    // moving the key would leave a copy that is not zeroized on drop
     let secret_key = schnorrkel_secret(private_key, &nonce);
-    let keypair = secret_key.to_keypair();
+    let public_key = secret_key.to_public();
 
     // SigningContext provides domain separation for signature
     let t = schnorrkel::signing_context(context).bytes(message);
     // NOTE: This signature is deterministic due to using the above nonce as the rng
     // seed
 
-    // Setup HC128 RNG, passed by reference to avoid further stack allocation
-    let mut csprng = Hc128Rng::from_seed(nonce);
+    // Setup HC128 RNG core, initialised out of line so only one copy of the
+    // state is held in this frame
+    let mut core = hc128_init(&nonce);
+
+    // Wrap this in a BlockRng using a pointer container to avoid further
+    // stack allocation, the core and output are zeroized when this is dropped
+    let mut csprng = Hc128RefRng::new(&mut core);
 
     let mut transcript = attach_rng(t, &mut csprng);
-    RistrettoSignature::from(keypair.sign(&mut transcript))
+    RistrettoSignature::from(secret_key.sign(&mut transcript, &public_key))
 }
 
 /// Canonical signing context byte string

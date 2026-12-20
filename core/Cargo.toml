@@ -40,9 +40,9 @@ default = [
 num_enum = { version = "0.5.7", default-features = false }
 bitflags = "1.3.2"
 byteorder = { version = "1.4.3", default-features = false }
-zeroize = { version = "1.5", default-features = false }
+zeroize = { version = "1.8", default-features = false }
 log = { version = "0.4.17", default-features = false, optional = true }
-heapless = { version = "0.9", default-features = false }
+heapless = { version = "0.9", default-features = false, features = [ "zeroize" ] }
 rand_core = { version = "0.10", default-features = false }
 getrandom = { version = "0.4", default-features = false, features = [ "sys_rng" ], optional = true }
 strum = { version = "0.24.1", default-features = false, features = [ "derive" ] }

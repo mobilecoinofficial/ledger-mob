@@ -84,9 +84,35 @@ pub struct RingSigner {
 }
 
 /// Ring blindings container
+#[derive(Zeroize)]
 struct Blindings {
     blinding: Scalar,
     output_blinding: Scalar,
+}
+
+/// Zeroize secrets on drop
+///
+/// The key types and [MlsagSignCtx] do not zeroize themselves on drop, so
+/// this is required to clear keys and signing state when the function
+/// context is cleared or replaced.
+impl Drop for RingSigner {
+    fn drop(&mut self) {
+        // NOTE: options are zeroized in place rather than via
+        // `Option::zeroize`, which moves the contents out to the stack
+        // (~1.5k for the signing context)
+        if let Some(k) = self.onetime_private_key.as_mut() {
+            k.zeroize();
+        }
+        self.root_view_private.zeroize();
+        self.subaddress_spend_private.zeroize();
+        if let Some(b) = self.blindings.as_mut() {
+            b.zeroize();
+        }
+        if let Some(ctx) = self.ring_ctx.as_mut() {
+            ctx.zeroize();
+        }
+        self.value.zeroize();
+    }
 }
 
 impl RingSigner {
@@ -154,6 +180,10 @@ impl RingSigner {
             return Err(Error::RingInitFailed);
         }
 
+        // Fallible setup must complete before any field is written, so a
+        // failed init never leaves keys in a partially initialised object
+        let message = Vec::from_slice(message).map_err(|_| Error::InvalidLength)?;
+
         // Per-field init to avoid allocating a whole object just for setup
         // (another stack use minimization hijink)
         addr_of_mut!((*p).state).write(RingState::Init);
@@ -166,8 +196,7 @@ impl RingSigner {
         addr_of_mut!((*p).onetime_private_key).write(onetime_private_key);
 
         addr_of_mut!((*p).value).write(value);
-        addr_of_mut!((*p).message)
-            .write(Vec::from_slice(message).map_err(|_| Error::InvalidLength)?);
+        addr_of_mut!((*p).message).write(message);
         addr_of_mut!((*p).generator).write(generators(token_id));
         addr_of_mut!((*p).blindings).write(None);
         addr_of_mut!((*p).ring_ctx).write(None);

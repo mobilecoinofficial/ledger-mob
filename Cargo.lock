@@ -1896,6 +1896,7 @@ dependencies = [
  "hash32",
  "serde_core",
  "stable_deref_trait",
+ "zeroize",
 ]
 
 [[package]]
