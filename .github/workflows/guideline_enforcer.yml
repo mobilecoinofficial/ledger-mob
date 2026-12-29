@@ -20,4 +20,10 @@ on:
 jobs:
   guidelines_enforcer:
     name: Call Ledger guidelines_enforcer
+    # The reusable workflow cannot exceed the caller's token permissions
+    permissions:
+      contents: read
+      actions: write
+      packages: read
+      pull-requests: write
     uses: LedgerHQ/ledger-app-workflows/.github/workflows/reusable_guidelines_enforcer.yml@v1
