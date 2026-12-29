@@ -428,6 +428,18 @@ mod test {
         encode_decode_apdu(&mut buff, &apdu);
     }
 
+    /// Short buffers are rejected by the flags decoder instead of panicking
+    /// (MOB-2026-L1.6)
+    #[test]
+    fn decode_short_tx_ring_init_is_error() {
+        use encdec::{Decode, DecodeOwned};
+
+        assert!(super::TxRingInitFlags::decode_owned(&[]).is_err());
+        // Exactly the two bytes before the flags field
+        assert!(TxRingInit::decode(&[0u8; 2]).is_err());
+        assert!(TxRingInit::decode(&[]).is_err());
+    }
+
     #[test]
     fn encode_decode_tx_set_blinding() {
         let mut b = [0u8; 256];

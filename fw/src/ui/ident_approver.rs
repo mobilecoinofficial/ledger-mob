@@ -46,6 +46,9 @@ struct Pages {
 
 impl Pages {
     fn new<D: Driver, R: CryptoRng>(engine: &Engine<D, R>) -> Self {
+        // A missing identity request (stale approver) and challenges of any
+        // length are handled without panicking, text is paged rather than
+        // byte-sliced (MOB-2026-L1.9 fixed by MOB-2026-M6.2 / M6.3)
         match engine.ident() {
             Some(ident) => {
                 // The engine refuses non-displayable URIs, this is the

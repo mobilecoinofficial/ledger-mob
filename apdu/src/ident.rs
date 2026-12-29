@@ -154,6 +154,7 @@ impl<'a> Decode<'a> for IdentSignReq<'a> {
         // Check field lengths are within protocol bounds, the engine stores
         // these in fixed-size buffers so over-long values must be rejected
         // here rather than panicking on conversion
+        // (MOB-2026-L1.8 fixed by MOB-2026-M6.2)
         if uri_len > IDENT_MAX_URI_LEN || challenge_len > IDENT_MAX_CHALLENGE_LEN {
             return Err(ApduError::InvalidLength);
         }

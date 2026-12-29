@@ -227,8 +227,9 @@ impl DecodeOwned for AppFlags {
     type Error = ApduError;
 
     fn decode_owned(buff: &[u8]) -> Result<(Self::Output, usize), Self::Error> {
-        // Check buffer size
-        if buff.len() < 2 {
+        // Check buffer size, the length byte and both flag bytes are read
+        // below so a two byte buffer must not panic (MOB-2026-L1.10)
+        if buff.len() < 3 {
             return Err(ApduError::InvalidLength);
         }
 
@@ -275,5 +276,26 @@ mod test {
 
         let mut buff = [0u8; 128];
         encode_decode_apdu(&mut buff, &apdu);
+    }
+
+    /// Short flags fields are rejected instead of panicking (MOB-2026-L1.10)
+    #[test]
+    fn decode_short_app_flags_is_error() {
+        for b in [&[][..], &[2], &[2, 0]] {
+            assert!(matches!(
+                AppFlags::decode_owned(b),
+                Err(ApduError::InvalidLength)
+            ));
+        }
+
+        // Response declaring a two byte flags field (no name or version)
+        assert!(matches!(
+            AppInfoResp::decode(&[1, 0, 0, 2, 2, 0]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Complete flags field still decodes
+        let (f, n) = AppFlags::decode_owned(&[2, 0x01, 0x00]).expect("decode flags");
+        assert_eq!((f, n), (AppFlags::UNLOCKED, 3));
     }
 }

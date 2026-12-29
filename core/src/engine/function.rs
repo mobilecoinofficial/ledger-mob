@@ -473,6 +473,11 @@ mod test {
             (RING_SIZE, RING_SIZE + 1, &message),
             // real_index > ring_size
             (5, 6, &message),
+            // ring_size == 0 (MOB-2026-L1.5)
+            (0, 0, &message),
+            // real_index == ring_size (MOB-2026-L1.5)
+            (5, 5, &message),
+            (RING_SIZE, RING_SIZE, &message),
             // message > MESSAGE_MAX
             (RING_SIZE, 3, &long_message),
         ];

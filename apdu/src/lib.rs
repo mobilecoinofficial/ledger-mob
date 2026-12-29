@@ -140,6 +140,10 @@ macro_rules! encdec_bitflags {
             type Error = ApduError;
 
             fn decode_owned(buff: &[u8]) -> Result<(Self, usize), Self::Error> {
+                // Check buffer length, a short APDU must not panic (MOB-2026-L1.6)
+                if buff.is_empty() {
+                    return Err(ApduError::InvalidLength);
+                }
                 let v = <$b>::from_bits_truncate(buff[0]);
                 Ok((v, 1))
             }

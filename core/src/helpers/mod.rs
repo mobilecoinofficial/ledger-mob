@@ -95,8 +95,9 @@ pub fn b58_encode_public_address<const N: usize>(
     let mut data = BytesMut::with_capacity(p.encoded_len() + 4);
     // Pre-allocate space for checksum
     data.put_bytes(0, 4);
-    // Encode proto to buffer
-    p.encode(&mut data).unwrap();
+    // Encode proto to buffer, errors are returned rather than unwrapped
+    // so the caller decides how to present these (MOB-2026-L1.12)
+    p.encode(&mut data).map_err(|_| Error::EncodingFailed)?;
 
     // Force drop `p` to free up heap memory
     drop(p);
@@ -111,7 +112,10 @@ pub fn b58_encode_public_address<const N: usize>(
 
     // Encode address to b58
     let mut buff = HeaplessEncodeTarget::<N>(heapless::String::new());
-    let _n = bs58::encode(&data).into(&mut buff).unwrap();
+    // (fails if the address does not fit `N`, MOB-2026-L1.12)
+    let _n = bs58::encode(&data)
+        .into(&mut buff)
+        .map_err(|_| Error::EncodingFailed)?;
 
     Ok(buff.0)
 }
@@ -199,6 +203,17 @@ mod test {
     }
 
     const B58_MAX_LEN: usize = 512;
+
+    /// An address that does not fit the output buffer is an error rather
+    /// than a panic (MOB-2026-L1.12)
+    #[test]
+    fn b58_address_buffer_too_small() {
+        let a = AccountKey::random(&mut rand::rng());
+        let p = a.default_subaddress();
+
+        let r = b58_encode_public_address::<8>(&p, "", &[]);
+        assert_eq!(r, Err(Error::EncodingFailed));
+    }
 
     #[test]
     fn b58_address_no_fog() {
