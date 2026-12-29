@@ -6,7 +6,7 @@ runner = "speculos --model nanosp --display qt -a 5 --apdu-port 1237 --zoom 2"
 runner = "speculos --model nanox --display qt -a 5 --apdu-port 1237 --zoom 2"
 
 [build]
-target = "nanosplus"
+target = "thumbv8m.main-none-eabi"
 rustflags = [
     "-Z", "emit-stack-sizes",
     "-Z", "share-generics=off",
