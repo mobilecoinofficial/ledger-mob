@@ -120,7 +120,7 @@ fmt-fix:
 
 clippy-fix:
 	cargo clippy --fix --allow-dirty -p ledger-mob -p ledger-mob-apdu -p ledger-mob-core -p ledger-mob-tests --no-deps -- -D warnings
-	cd fw && cargo clippy --fix --target nanosplus --allow-dirty -p app-mobilecoin --no-deps -- -D warnings
+	docker run --rm -v $(shell pwd):/src -w /src/fw $(BUILD_CONTAINER) cargo ledger clippy nanosplus -- --fix --allow-dirty --allow-no-vcs -p app-mobilecoin --no-deps -- -D warnings
 
 # Run MIRI checks
 # Notes:
