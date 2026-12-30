@@ -11,20 +11,30 @@ use ledger_device_sdk::sys::buttons::ButtonEvent;
 
 use ledger_device_sdk::ui::{
     bagls::*,
+    bitmaps,
     layout::{Draw, Layout, Location, StringPlace},
-    screen_util,
+    screen_util, SCREEN_WIDTH,
 };
 
 use ledger_mob_core::{
-    engine::{Driver, Engine, TransactionEntity, TxDigest},
-    helpers::{b58_encode_public_address, fmt_token_val},
+    engine::{
+        Driver, Engine, Error, TokenId, TotalKind, TransactionEntity, TxDigest,
+        TxSummaryUnblindingReport,
+    },
+    helpers::b58_encode_public_address,
 };
 
 use super::{
     clear_screen,
-    helpers::{tx_approve_page, tx_deny_page},
-    Address, UiResult,
+    helpers::{fmt_title, tx_approve_page, tx_deny_page, TITLE_LEN},
+    place_value,
+    text::{row_y, MAX_ROWS, ROW_HEIGHT},
+    Address, UiResult, Value, CANNOT_DISPLAY,
 };
+
+/// Buffer length for the abbreviated address / short hash shown under an
+/// output: `(` + 8 hex + `...` + 8 hex + `)` is 21 characters
+const ADDR_BUFF_LEN: usize = 24;
 
 /// UI Approval Element
 ///
@@ -51,16 +61,36 @@ enum TxSummaryApproverState {
 }
 
 impl TxSummaryApprover {
-    /// Create a new Approver with the provided message
-    pub fn new(num_outputs: usize, num_totals: usize, digest: TxDigest) -> Self {
-        Self {
+    /// Create a new Approver for the provided report.
+    ///
+    /// Returns an error if any value of the report can not be shown in full,
+    /// so the transaction can be refused rather than approved from a partial
+    /// or mislabelled display (MOB-2026-M6)
+    #[cfg_attr(feature = "noinline", inline(never))]
+    pub fn new<const RECORDS: usize, const TOTALS: usize>(
+        report: &TxSummaryUnblindingReport<RECORDS, TOTALS>,
+        digest: TxDigest,
+    ) -> Result<Self, Error> {
+        // Check every page with the layouts used to render these
+        for (_entity, token_id, value) in report.outputs.iter() {
+            Value::new_unsigned(*value, *token_id)?;
+        }
+
+        let fee = &report.network_fee;
+        Value::new_unsigned(fee.value as u128, fee.token_id)?;
+
+        for (token_id, kind, value) in report.totals.iter() {
+            total_value(*value, kind, *token_id)?;
+        }
+
+        Ok(Self {
             digest,
-            num_outputs,
-            num_totals,
+            num_outputs: report.outputs.len(),
+            num_totals: report.totals.len(),
             state: TxSummaryApproverState::Init,
             selected: false,
             address: None,
-        }
+        })
     }
 
     /// Update [Approver] state, handling button events and returning the
@@ -156,10 +186,9 @@ impl TxSummaryApprover {
     /// Render the [Approver] based on it's current internal state
     pub fn render<D: Driver, R: CryptoRng>(&self, engine: &Engine<D, R>) {
         use TxSummaryApproverState::*;
-        let mut title_buff = [0u8; 20];
-        let mut value_buff = [0u8; 20];
+        let mut title_buff = [0u8; TITLE_LEN];
 
-        let mut buff = [0u8; 20];
+        let mut buff = [0u8; ADDR_BUFF_LEN];
 
         // Clear screen pre-render
         clear_screen();
@@ -194,10 +223,9 @@ impl TxSummaryApprover {
                 // Fetch balance change information
                 let (entity, token_id, value) = &report.outputs[n];
 
-                // Write value and token id
-                // TODO: ensure values can not be concatenated
-
-                let value_str = fmt_token_val(*value as i128, *token_id, &mut value_buff);
+                // Lay out value and token id, in full over as many lines as
+                // this requires (MOB-2026-M6)
+                let value = Value::new_unsigned(*value, *token_id);
 
                 match &entity {
                     // Balance changes to ourself or others
@@ -210,9 +238,7 @@ impl TxSummaryApprover {
                             _ => unreachable!(),
                         };
 
-                        DOWN_ARROW.shift_h(-60).shift_v(24).display();
-
-                        let title_str = fmt_page(heading, n, self.num_outputs, &mut title_buff);
+                        let title_str = fmt_title(heading, n, self.num_outputs, &mut title_buff);
 
                         // Lookup address from cache
                         let addr_str = match engine.address(a) {
@@ -237,36 +263,31 @@ impl TxSummaryApprover {
                         };
 
                         // Display title / value / address
-                        [title_str, value_str, addr_str, ""].place(
-                            Location::Middle,
-                            Layout::Centered,
-                            false,
-                        );
+                        place_output(title_str, &value, addr_str);
                     }
                     // Swap outputs
                     TransactionEntity::Swap => {
-                        let title_str = fmt_page("Swap", n, self.num_outputs, &mut buff);
-                        [title_str, value_str].place(Location::Middle, Layout::Centered, false);
+                        let title_str = fmt_title("Swap", n, self.num_outputs, &mut title_buff);
+                        place_value(title_str, &value);
                     }
                 }
             }
             // Fees
             Fee => {
-                let value_str = fmt_token_val(
-                    report.network_fee.value as i128,
+                let value = Value::new_unsigned(
+                    report.network_fee.value as u128,
                     report.network_fee.token_id,
-                    &mut buff[..],
                 );
-                ["Fee", value_str].place(Location::Middle, Layout::Centered, false);
+                place_value("Fee", &value);
             }
             // Totals
             Total(n) => {
                 // Fetch total information
-                let (token_id, _total_kind, value) = &report.totals[n];
+                let (token_id, total_kind, value) = &report.totals[n];
 
-                let value_str = fmt_token_val(*value, *token_id, &mut value_buff);
-                let title_str = fmt_page("Total", n, self.num_totals, &mut title_buff);
-                [title_str, value_str].place(Location::Middle, Layout::Centered, false);
+                let value = total_value(*value, total_kind, *token_id);
+                let title_str = fmt_title("Total", n, self.num_totals, &mut title_buff);
+                place_value(title_str, &value);
             }
             Deny => {
                 tx_deny_page();
@@ -280,16 +301,55 @@ impl TxSummaryApprover {
     }
 }
 
-fn fmt_page<'a>(name: &str, index: usize, total: usize, buff: &'a mut [u8]) -> &'a str {
-    let n = match emstr::write!(&mut buff[..], name, "  (", index + 1, '/', total, ')') {
-        Ok(v) => v,
-        Err(_) => return "ENCODE_ERR",
-    };
-
-    match from_utf8(&buff[..n]) {
-        Ok(v) => v,
-        Err(_) => "INVALID_UTF8",
+/// Lay out the value of a total, an error if this can not be shown in full.
+///
+/// Totals are presented as what we pay. Swap counterparty (`Sci`) totals are
+/// elided by the engine today and must never be shown under this heading
+/// (MOB-2026-M6), so a report that still contains one is refused as not
+/// displayable. If MOB-2026-M7 stops eliding them, give them their own
+/// heading here rather than refusing the transaction.
+fn total_value(value: i128, kind: &TotalKind, token_id: TokenId) -> Result<Value, Error> {
+    match kind {
+        TotalKind::Ours => Value::new(value, token_id),
+        TotalKind::Sci => Err(Error::NotDisplayable),
     }
+}
+
+/// Place an output page: the title, the value lines and the abbreviated
+/// address, with a down arrow (both buttons open the full address) centred
+/// in the bottom row of the page. Three rows are centred as usual, four are
+/// top aligned (padded to a full page of [MAX_ROWS]) so the bottom row stays
+/// clear for the arrow. A value that could not be laid out shows
+/// [CANNOT_DISPLAY] with neither address nor arrow.
+fn place_output(title: &str, value: &Result<Value, Error>, addr: &str) {
+    let mut rows: heapless::Vec<&str, MAX_ROWS> = heapless::Vec::new();
+
+    // Capacity covers the title, MAX_VALUE_LINES and the address
+    let _ = rows.push(title);
+    let v = match value {
+        Ok(v) => v,
+        Err(_) => {
+            let _ = rows.push(CANNOT_DISPLAY);
+            rows.as_slice()
+                .place(Location::Middle, Layout::Centered, false);
+            return;
+        }
+    };
+    for l in v.lines() {
+        let _ = rows.push(l);
+    }
+    let _ = rows.push(addr);
+
+    if rows.len() > MAX_ROWS - 2 {
+        while rows.push("").is_ok() {}
+    }
+    rows.as_slice()
+        .place(Location::Middle, Layout::Centered, false);
+
+    let glyph = &bitmaps::DOWN_ARROW;
+    let x = (SCREEN_WIDTH - glyph.width as usize) / 2;
+    let y = row_y(MAX_ROWS - 1) + (ROW_HEIGHT - glyph.height as usize) / 2;
+    DOWN_ARROW.set_x(x as i16).set_y(y as i16).display();
 }
 
 fn fmt_b58_addr<'a>(addr: &str, buff: &'a mut [u8]) -> &'a str {

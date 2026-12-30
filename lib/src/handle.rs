@@ -372,11 +372,18 @@ impl<T: Device + Send> DeviceHandle<T> {
     /// This resets any incomplete device transaction prior to issuing the
     /// request, and returns [Error::ApprovalPending] if an approval prompt
     /// is already displayed on the device.
+    ///
+    /// `approval_timeout_s` is how long to wait for the user to approve the
+    /// request on the device. The URI and challenge are shown in full over
+    /// several pages, so allow time to read these. If this elapses
+    /// [Error::UserTimeout] is returned and the approval prompt is left on
+    /// the device for the user to dismiss.
     pub async fn identity(
         &mut self,
         index: u32,
         uri: &str,
         challenge: &[u8],
+        approval_timeout_s: u32,
     ) -> Result<(VerifyingKey, [u8; 64]), Error> {
         let mut buff = [0u8; 256];
 
@@ -400,11 +407,11 @@ impl<T: Device + Send> DeviceHandle<T> {
             return Err(Error::InvalidState(resp.state, TxState::IdentPending));
         }
 
-        // Await user approval
-        let n = self.user_timeout_s;
+        // Await user approval, polling once a second
+        let n = approval_timeout_s.max(1);
         for i in 0..n {
             let resp = self
-                .request::<TxInfo>(TxInfoReq, &mut buff, self.user_timeout())
+                .request::<TxInfo>(TxInfoReq, &mut buff, self.request_timeout())
                 .await?;
 
             match resp.state {
@@ -419,13 +426,21 @@ impl<T: Device + Send> DeviceHandle<T> {
 
         // Fetch identity response
         let resp = self
-            .request::<IdentResp>(IdentGetReq, &mut buff, self.user_timeout())
+            .request::<IdentResp>(IdentGetReq, &mut buff, self.request_timeout())
             .await?;
 
         let public_key =
             VerifyingKey::from_bytes(&resp.public_key).map_err(|_| Error::InvalidKey)?;
 
         Ok((public_key, resp.signature))
+    }
+
+    /// Ensure a device is in the Init state prior to starting a transaction / operation.
+    pub async fn reset(&mut self, timeout: Duration) -> Result<(), Error> {
+        // NOTE: this refuses to reset a device with an approval pending,
+        // see [ensure_idle]
+        let mut t = self.t.lock().await;
+        ensure_idle(&mut *t, timeout).await
     }
 }
 

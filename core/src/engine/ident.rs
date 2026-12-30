@@ -9,6 +9,12 @@ use sha2::{Digest, Sha256};
 use strum::{EnumIter, EnumString};
 
 use super::{Error, Output};
+use crate::helpers::is_displayable_uri;
+
+/// Maximum URI / challenge lengths, shared with the APDU decoder which
+/// enforces them so [Ident] and [super::Event] buffers can always hold a
+/// decoded request
+pub use ledger_mob_apdu::ident::{IDENT_MAX_CHALLENGE_LEN, IDENT_MAX_URI_LEN};
 
 /// Identity challenge state
 #[derive(Copy, Clone, Debug, PartialEq, Default, EnumString, EnumIter)]
@@ -27,14 +33,26 @@ pub struct Ident {
     /// SLIP-0017 account index (note this differs from SLIP-0010)
     pub identity_index: u32,
     /// Identity URI
-    pub identity_uri: String<64>,
+    pub identity_uri: String<IDENT_MAX_URI_LEN>,
     /// Challenge to be signed
-    pub challenge: Vec<u8, 64>,
+    pub challenge: Vec<u8, IDENT_MAX_CHALLENGE_LEN>,
 }
 
 impl Ident {
     /// Create a new ident context
     pub fn new(identity_index: u32, uri: &str, challenge: &[u8]) -> Result<Self, Error> {
+        // Check the URI can be shown in full and unambiguously, the key is
+        // derived from the exact URI so the user must be able to see all of it
+        if !is_displayable_uri(uri) {
+            return Err(Error::InvalidText);
+        }
+
+        // Check the uri and challenge lengths are within bounds
+        // (already enforced by `IdentSignReq::decode`, kept as defence in depth)
+        if uri.len() > IDENT_MAX_URI_LEN || challenge.len() > IDENT_MAX_CHALLENGE_LEN {
+            return Err(Error::InvalidLength);
+        }
+
         let identity_uri = String::from_str(uri).map_err(|_| Error::InvalidLength)?;
         let challenge = Vec::try_from(challenge).map_err(|_| Error::InvalidLength)?;
 
@@ -106,8 +124,57 @@ pub(crate) fn derive_bip32(uri: &str, index: u32) -> [u32; 5] {
 mod test {
     use ed25519_dalek::{SigningKey, VerifyingKey};
 
-    use super::derive_bip32;
+    use super::{derive_bip32, Error, Ident};
     use ledger_mob_tests::ident::{Vector, VECTORS};
+
+    /// URIs the device can not show in full are refused at creation
+    #[test]
+    fn uri_must_be_displayable() {
+        let challenge = [0xaau8; 32];
+
+        assert!(Ident::new(1, "ssh://user@example.com", &challenge).is_ok());
+
+        for uri in [
+            "ssh://a\nb",
+            "ssh://caf\u{e9}",
+            "\x7f",
+            "ssh://\u{1f600}",
+            // Empty or blank, shown as an empty page
+            "",
+            "   ",
+            // Spaces, invisible at the start or end of a line
+            "ssh://a b",
+            "https://bank.com ",
+            " https://bank.com",
+        ] {
+            assert_eq!(
+                Ident::new(1, uri, &challenge).map(|_| ()),
+                Err(Error::InvalidText),
+                "{uri:?}"
+            );
+        }
+    }
+
+    /// Lengths are checked separately to content
+    #[test]
+    fn lengths_are_bounded() {
+        use super::{IDENT_MAX_CHALLENGE_LEN, IDENT_MAX_URI_LEN};
+
+        let long_uri = core::str::from_utf8(&[b'a'; IDENT_MAX_URI_LEN + 1]).unwrap();
+        let uri = &long_uri[..IDENT_MAX_URI_LEN];
+        let challenge = [0xaau8; IDENT_MAX_CHALLENGE_LEN + 1];
+
+        assert!(Ident::new(1, uri, &challenge[..IDENT_MAX_CHALLENGE_LEN]).is_ok());
+
+        assert_eq!(
+            Ident::new(1, long_uri, &challenge[..32]).map(|_| ()),
+            Err(Error::InvalidLength),
+        );
+        assert_eq!(
+            Ident::new(1, uri, &challenge).map(|_| ()),
+            Err(Error::InvalidLength),
+        );
+    }
 
     #[test]
     fn slip0013_derive_path() {

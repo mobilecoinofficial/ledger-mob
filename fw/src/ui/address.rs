@@ -1,6 +1,3 @@
-use core::str::from_utf8;
-
-use emstr::EncodeStr;
 use heapless::String;
 use rand_core::CryptoRng;
 
@@ -17,7 +14,7 @@ use ledger_mob_core::{
 };
 use mc_core::account::PublicSubaddress;
 
-use super::{clear_screen, UiResult};
+use super::{clear_screen, Text, UiResult};
 
 /// Pager for rendering b58 encoded addresses
 #[derive(Clone, Debug, PartialEq)]
@@ -27,11 +24,6 @@ pub struct Address<const N: usize> {
     num_pages: usize,
 }
 
-const NUM_LINES: usize = 4;
-const LINE_LEN: usize = 16;
-
-const PAGE_LEN: usize = LINE_LEN * NUM_LINES;
-
 impl<const N: usize> Address<N> {
     #[cfg_attr(feature = "noinline", inline(never))]
     pub fn new(address: &PublicSubaddress, fog_id: FogId, fog_authority_sig: &[u8]) -> Self {
@@ -39,8 +31,8 @@ impl<const N: usize> Address<N> {
         let value =
             b58_encode_public_address::<N>(address, fog_id.url(), fog_authority_sig).unwrap();
 
-        // Compute number of pages for display
-        let num_pages = value.as_bytes().chunks(PAGE_LEN).count();
+        // Compute number of pages for display (b58 is always printable ASCII)
+        let num_pages = Text::str(&value).map(|t| t.pages()).unwrap_or(1);
 
         // Setup object
         Self {
@@ -81,44 +73,14 @@ impl<const N: usize> Address<N> {
             RIGHT_ARROW.display();
         }
 
-        // Setup line buffer for display
-        let mut line_buff = [""; NUM_LINES + 1];
-
-        // Set title
-        let mut title_buff = [0u8; 20];
-        line_buff[0] = fmt_title("Address", self.page, self.num_pages, &mut title_buff);
-
-        // Write address line by line
-        let page = &self.value[self.page * PAGE_LEN..];
-        let mut rem = page.len().min(PAGE_LEN);
-
-        for i in 0..NUM_LINES {
-            if rem == 0 {
-                continue;
-            }
-
-            let n = rem.min(LINE_LEN);
-            line_buff[i + 1] = &page[i * LINE_LEN..][..n];
-
-            rem -= n;
+        // Render the current page of the address
+        match Text::str(&self.value) {
+            Ok(t) => t.place("Address", self.page),
+            // Unreachable, b58 is printable ASCII
+            Err(_) => "CANNOT DISPLAY".place(Location::Middle, Layout::Centered, false),
         }
-
-        // Render lines
-        line_buff.place(Location::Middle, Layout::Centered, false);
 
         // Update screen
         screen_util::screen_update();
-    }
-}
-
-fn fmt_title<'a>(name: &str, index: usize, total: usize, buff: &'a mut [u8]) -> &'a str {
-    let n = match emstr::write!(&mut buff[..], name, "  (", index + 1, '/', total, ')') {
-        Ok(v) => v,
-        Err(_) => return "ENCODE_ERR",
-    };
-
-    match from_utf8(&buff[..n]) {
-        Ok(v) => v,
-        Err(_) => "INVALID_UTF8",
     }
 }

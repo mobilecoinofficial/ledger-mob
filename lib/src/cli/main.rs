@@ -100,6 +100,10 @@ enum Actions {
         /// hex-encoded challenge to be signed
         #[clap(long)]
         challenge: Option<HexData<32>>,
+
+        /// time to wait for approval on the device, in seconds
+        #[clap(long, default_value = "60")]
+        approval_timeout: u32,
     },
 
     // Implement shared signer operations
@@ -239,6 +243,7 @@ where
             uri,
             index,
             challenge,
+            approval_timeout,
         } => {
             info!("Requesting identity for uri: '{}' (index: {})", uri, index);
 
@@ -251,7 +256,7 @@ where
             info!("Using challenge: {}", hex::encode(c));
 
             // Execute identity request
-            let (key, sig) = t.identity(index, &uri, &c).await?;
+            let (key, sig) = t.identity(index, &uri, &c, approval_timeout).await?;
 
             // Display response
             info!("public key: {}", hex::encode(key.as_bytes()));

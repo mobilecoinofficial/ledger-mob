@@ -510,3 +510,66 @@ where
 
     Ok(())
 }
+
+/// Token id with no name and the longest numeric label,
+/// `(18446744073709551615)`. With [UNDISPLAYABLE_FEE] this is more than the
+/// two lines of a value on the approval screens can hold.
+pub const UNDISPLAYABLE_TOKEN_ID: u64 = u64::MAX;
+
+/// Longest fee, see [UNDISPLAYABLE_TOKEN_ID]
+pub const UNDISPLAYABLE_FEE: u64 = u64::MAX;
+
+/// Status word for `ledger_mob_core::engine::Error::NotDisplayable`
+pub const NOT_DISPLAYABLE_STATUS: (u8, u8) = (0x6d, 0x13);
+
+/// Load the summary for the provided transaction with a fee the device can
+/// not show in full, checking this is refused when the summary is completed
+/// rather than offered for approval (MOB-2026-M6).
+///
+/// This is refused by the device UI (which knows what fits the display)
+/// rather than the engine, so only applies to tests against the firmware.
+pub async fn test_not_displayable<'a, T>(
+    t: T,
+    tx: &TransactionExpectation<'a>,
+) -> anyhow::Result<()>
+where
+    T: Device + Send,
+{
+    let req = tx.tx_req();
+
+    // Initialise transaction
+    let mut signer = TransactionHandle::new(
+        TxConfig {
+            account_index: 0,
+            num_memos: 0,
+            num_rings: req.rings.len(),
+            request_timeout: Duration::from_millis(500),
+            user_timeout: Duration::from_secs(3),
+        },
+        Arc::new(Mutex::new(DeviceHandle::from(t))),
+    )
+    .await?;
+
+    let (_signing_data, mut summary, unblinding, digest) =
+        req.get_signing_data(&mut rand::rng()).unwrap();
+    let unblinding = unblinding.expect("transaction has no summary");
+
+    // Swap the fee for one the approver has no room for
+    summary.fee = UNDISPLAYABLE_FEE;
+    summary.fee_token_id = UNDISPLAYABLE_TOKEN_ID;
+
+    let r = signer
+        .set_tx_summary(req.block_version, &digest.0, &summary, &unblinding)
+        .await;
+
+    match r {
+        Err(ledger_mob::Error::Transport(ledger_lib::Error::UnknownStatus(a, b)))
+            if (a, b) == NOT_DISPLAYABLE_STATUS =>
+        {
+            Ok(())
+        }
+        r => Err(anyhow::anyhow!(
+            "expected not-displayable refusal, received: {r:?}"
+        )),
+    }
+}

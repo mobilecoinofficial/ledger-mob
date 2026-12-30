@@ -40,6 +40,8 @@ pub const MOB_APDU_CLA: u8 = 0xab;
 
 pub const MOB_PROTO_VERSION: u8 = 0x01;
 
+pub const APDU_MAX_LEN: usize = 249;
+
 /// MobileCoin APDU instruction codes
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[repr(u8)]
@@ -160,7 +162,7 @@ pub(crate) mod test {
         let n = apdu.encode(buff).expect("encode failed");
 
         // Ensure encoded data fits maximum APDU payload
-        let m = 249;
+        let m = APDU_MAX_LEN;
         assert!(n < m, "encoded length {n} exceeds maximum APDU payload {m}");
 
         // Check encoded length matches expected length

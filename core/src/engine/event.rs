@@ -15,8 +15,9 @@ use mc_crypto_ring_signature::{CompressedCommitment, CurveScalar, ReducedTxOut, 
 use mc_transaction_types::{Amount, MaskedAmount, UnmaskedAmount};
 
 use ledger_mob_apdu::{
+    ident::{IDENT_MAX_CHALLENGE_LEN, IDENT_MAX_URI_LEN},
     prelude::*,
-    tx::{AddTxInFlags, FogId, TxOnetimeKey, TxRingInitFlags},
+    tx::{AddTxInFlags, FogId, TxOnetimeKey, TxRingInitFlags, TX_MESSAGE_MAX_LEN},
 };
 use ledger_proto::{ApduError, ApduStatic};
 
@@ -49,8 +50,10 @@ pub enum Event {
     /// Request BIP-0017 derived ed25519 identity
     IdentSign {
         ident_index: u32,
-        ident_uri: heapless::String<32>,
-        challenge: heapless::Vec<u8, 64>,
+        /// Identity URI, bounded by `IdentSignReq::decode`
+        ident_uri: heapless::String<IDENT_MAX_URI_LEN>,
+        /// Challenge to be signed, bounded by `IdentSignReq::decode`
+        challenge: heapless::Vec<u8, IDENT_MAX_CHALLENGE_LEN>,
     },
 
     /// Fetch signed identity
@@ -72,7 +75,7 @@ pub enum Event {
     },
 
     /// Set transaction message (blind signing, must be enabled on the device)
-    TxSetMessage(heapless::Vec<u8, 64>),
+    TxSetMessage(heapless::Vec<u8, TX_MESSAGE_MAX_LEN>),
 
     /// Set transaction summary
     /// (replaces TxSetMessage where streaming verification is supported)
@@ -356,6 +359,9 @@ impl From<RandomReq> for Event {
 
 impl<'a> From<IdentSignReq<'a>> for Event {
     fn from(i: IdentSignReq<'a>) -> Self {
+        // Cannot fail: `IdentSignReq::decode` rejects URIs longer than
+        // `IDENT_MAX_URI_LEN` and challenges longer than `IDENT_MAX_CHALLENGE_LEN`,
+        // the same constants that size these buffers
         Event::IdentSign {
             ident_index: i.identity_index,
             ident_uri: heapless::String::try_from(i.identity_uri).unwrap(),
@@ -489,6 +495,8 @@ impl From<TxSetBlinding> for Event {
 
 impl<'a> From<TxSetMessage<'a>> for Event {
     fn from(a: TxSetMessage<'a>) -> Self {
+        // Cannot fail: `TxSetMessage::decode` rejects messages longer than
+        // `TX_MESSAGE_MAX_LEN`, the same constant that sizes this buffer
         Event::TxSetMessage(heapless::Vec::from_slice(a.message).unwrap())
     }
 }

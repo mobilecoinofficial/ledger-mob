@@ -13,7 +13,7 @@ use ledger_mob_apdu::{
 };
 use ledger_mob_tests::transaction::{
     blind_message_length_retry, blind_signing_retry, refuses_pending_approval, retry_after_timeout,
-    test, test_with_memos, TransactionExpectation, TRANSACTIONS,
+    test, test_not_displayable, test_with_memos, TransactionExpectation, TRANSACTIONS,
 };
 use ledger_sim::*;
 
@@ -368,10 +368,45 @@ async fn tx_retry_after_timeout() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A summary with a value the device can not show in full is refused with an
+/// error message, without reaching the approval screens (MOB-2026-M6)
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "summary"), ignore = "requires summary feature to run")]
+async fn tx_not_displayable() -> anyhow::Result<()> {
+    let v = &TRANSACTIONS[2];
+
+    // Generate mnemonic
+    // NOTE TX MNEMONIC MUST MATCH OBJECT
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Load a summary with an undisplayable fee, refused on completion
+    test_not_displayable(t, v).await?;
+
+    // The progress page is replaced by an error message
+    s.wait_text("Cannot display TX", Duration::from_secs(5))
+        .await?;
+
+    let out_dir = PathBuf::from("../target/ui");
+    let _ = std::fs::create_dir_all(&out_dir);
+    let img = s.screenshot().await?;
+    img.save(out_dir.join("tx-not-displayable.png"))?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
 const BUTTONS_BLIND: &[Button] = &[
     // Right button to move to warning screen
     Button::Right,
-    // Right button to move to hash screen
+    // Right button to move to hash screen (page 1/2)
+    Button::Right,
+    // Right button to move to hash page 2/2
     Button::Right,
     // Right button to move to allow screen
     Button::Right,

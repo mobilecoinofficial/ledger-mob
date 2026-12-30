@@ -71,6 +71,13 @@ impl TxInit {
     }
 }
 
+/// Maximum [TxSetMessage] message length in bytes
+///
+/// Enforced by [TxSetMessage] encoding and decoding so that the
+/// engine's fixed-size buffer can never overflow (the engine further
+/// requires exactly 32 bytes).
+pub const TX_MESSAGE_MAX_LEN: usize = 64;
+
 /// Set the message for the transaction (blind signing)
 ///
 /// Bypasses transaction summary verification, the app rejects this request
@@ -120,12 +127,13 @@ impl<'a> Encode for TxSetMessage<'a> {
     fn encode(&self, buff: &mut [u8]) -> Result<usize, ApduError> {
         let d = self.message;
 
-        if buff.len() < d.len() + 1 {
+        if d.len() > TX_MESSAGE_MAX_LEN || buff.len() < d.len() + 4 {
             return Err(ApduError::InvalidLength);
         }
 
         let mut index = 0;
         buff[index] = d.len() as u8;
+        buff[index + 1..index + 4].fill(0);
         index += 4;
 
         buff[index..][..d.len()].copy_from_slice(d);
@@ -136,7 +144,7 @@ impl<'a> Encode for TxSetMessage<'a> {
 
     #[inline]
     fn encode_len(&self) -> Result<usize, ApduError> {
-        Ok(1 + self.message.len())
+        Ok(4 + self.message.len())
     }
 }
 
@@ -149,8 +157,19 @@ impl<'a> Decode<'a> for TxSetMessage<'a> {
     fn decode(buff: &'a [u8]) -> Result<(Self, usize), ApduError> {
         let mut index = 0;
 
+        // Check header length (MOB-06.8)
+        if buff.len() < 4 {
+            return Err(ApduError::InvalidLength);
+        }
+
         let l = buff[index] as usize;
         index += 4;
+
+        // Check message length is within protocol bounds (the engine stores
+        // this in a fixed-size buffer) and the full buffer is present (MOB-06.8)
+        if l > TX_MESSAGE_MAX_LEN || buff.len() < index + l {
+            return Err(ApduError::InvalidLength);
+        }
 
         let message = &buff[index..][..l];
         index += l;
@@ -163,8 +182,10 @@ impl<'a> Decode<'a> for TxSetMessage<'a> {
 mod test {
     use rand::random;
 
-    use super::TxInit;
-    use crate::test::encode_decode_apdu;
+    use encdec::{Decode, Encode};
+
+    use super::{TxInit, TxSetMessage, TX_MESSAGE_MAX_LEN};
+    use crate::{test::encode_decode_apdu, ApduError};
 
     #[test]
     fn encode_decode_txinit() {
@@ -174,5 +195,52 @@ mod test {
         let _n = encode_decode_apdu(&mut buff, &apdu);
 
         //assert_eq!(n, 48);
+    }
+
+    #[test]
+    fn encode_decode_tx_set_message() {
+        let message: [u8; 32] = random();
+        let apdu = TxSetMessage::new(&message);
+
+        let mut buff = [0u8; 256];
+        let n = encode_decode_apdu(&mut buff, &apdu);
+        assert_eq!(n, 4 + 32);
+    }
+
+    #[test]
+    fn tx_set_message_lengths() {
+        let mut buff = [0u8; 256];
+
+        // Short header is rejected
+        assert!(matches!(
+            TxSetMessage::decode(&buff[..3]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Truncated body is rejected
+        buff[0] = 32;
+        assert!(matches!(
+            TxSetMessage::decode(&buff[..4 + 31]),
+            Err(ApduError::InvalidLength)
+        ));
+
+        // Maximum length decodes
+        buff[0] = TX_MESSAGE_MAX_LEN as u8;
+        let (m, n) = TxSetMessage::decode(&buff).expect("max length decode failed");
+        assert_eq!(n, 4 + TX_MESSAGE_MAX_LEN);
+        assert_eq!(m.message.len(), TX_MESSAGE_MAX_LEN);
+
+        // Over-long message is rejected on decode and encode
+        buff[0] = (TX_MESSAGE_MAX_LEN + 1) as u8;
+        assert!(matches!(
+            TxSetMessage::decode(&buff),
+            Err(ApduError::InvalidLength)
+        ));
+
+        let apdu = TxSetMessage::new(&[0xaa; TX_MESSAGE_MAX_LEN + 1]);
+        assert!(matches!(
+            apdu.encode(&mut buff),
+            Err(ApduError::InvalidLength)
+        ));
     }
 }

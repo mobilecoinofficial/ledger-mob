@@ -88,3 +88,6 @@ pub mod engine;
 pub mod helpers;
 
 pub use mc_transaction_types::TokenId;
+
+// We keep clear_no_drop around here so we can make sure the `no_cc` feature is always enabled
+use clear_on_drop as _;
