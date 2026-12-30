@@ -55,18 +55,18 @@ impl Settings {
     }
 
     /// Applied blind signing setting
-    pub fn blind_signing(&self) -> bool {
+    pub fn applied_blind_signing(&self) -> bool {
         self.applied_blind_signing
     }
 
     /// Applied fog ID setting
-    pub fn fog_id(&self) -> FogId {
+    pub fn applied_fog_id(&self) -> FogId {
         FOG_IDS[self.applied_fog_id_index]
     }
 
     /// Handle button events. A setting change is applied when the user
     /// backs out of editing that setting rather than on exiting the page,
-    /// see [Settings::fog_id] and [Settings::blind_signing]
+    /// see [Settings::applied_fog_id] and [Settings::applied_blind_signing]
     pub fn update(&mut self, btn: &ButtonEvent) -> UiResult {
         match (btn, self.editing, self.entry) {
             // Both buttons exit on the back entry

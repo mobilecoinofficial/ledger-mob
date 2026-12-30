@@ -322,13 +322,13 @@ fn handle_btn<RNG: CryptoRng>(
             // page and a completed change must not be lost (MOB-2026-M2)
 
             // Update fog id (only written on change to avoid needless NVM writes)
-            let fog_id = a.fog_id();
+            let fog_id = a.applied_fog_id();
             if fog_id != platform_get_fog_id() {
                 platform_set_fog_id(&fog_id);
             }
 
             // Update blind signing (session-scoped, disabled on app start)
-            engine.set_blind_signing(a.blind_signing());
+            engine.set_blind_signing(a.applied_blind_signing());
 
             r
         }
