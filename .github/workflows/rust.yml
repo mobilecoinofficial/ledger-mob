@@ -33,9 +33,6 @@ jobs:
         override: true
         components: rustfmt, clippy, rust-src
 
-    - name: Set RUST_TARGET_PATH
-      run: echo "RUST_TARGET_PATH=${GITHUB_WORKSPACE}/fw/" >> $GITHUB_ENV
-
     - name: Install cross toolchain, libraries
       run: sudo apt update && sudo apt install -y gcc-arm-none-eabi gcc-multilib libusb-1.0-0 libusb-1.0-0-dev libudev-dev libdbus-1-dev protobuf-compiler protobuf-c-compiler
 
