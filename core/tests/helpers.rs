@@ -35,6 +35,13 @@ impl TestEngine {
         e.set_blind_signing(true);
     }
 
+    /// Disable blind signing, cancelling any pending blind transaction
+    #[allow(unused)]
+    pub fn disable_blind_signing(&self) {
+        let mut e = self.engine.lock().unwrap();
+        e.set_blind_signing(false);
+    }
+
     pub fn approve_ident(&self, approve: bool) {
         let mut e = self.engine.lock().unwrap();
         let d = e.digest().clone();

@@ -12,13 +12,13 @@ use ledger_mob_apdu::{
     wallet_keys::{WalletKeyReq, WalletKeyResp},
 };
 use ledger_mob_tests::transaction::{
-    blind_signing_retry, refuses_pending_approval, retry_after_timeout, test, test_with_memos,
-    TransactionExpectation, TRANSACTIONS,
+    blind_message_length_retry, blind_signing_retry, refuses_pending_approval, retry_after_timeout,
+    test, test_with_memos, TransactionExpectation, TRANSACTIONS,
 };
 use ledger_sim::*;
 
 mod helpers;
-use helpers::{approve_wallet_sync, enable_blind_signing, press_until, setup};
+use helpers::{approve_wallet_sync, enable_blind_signing, press_until, screen_contains, setup};
 
 async fn tx<'a>(v: &TransactionExpectation<'a>, n: usize) -> anyhow::Result<()> {
     // Generate mnemonic
@@ -225,8 +225,9 @@ async fn tx_blind_signing_retry() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Check disabling blind signing applies immediately, and is not lost if the
-/// host replaces the settings page before the user exits this (MOB-2026-M2)
+/// Check disabling blind signing applies once the user backs out of the
+/// setting, and is not lost if the host replaces the settings page before
+/// the user exits this (MOB-2026-M2)
 #[tokio::test(flavor = "multi_thread")]
 async fn blind_signing_disable_interrupted() -> anyhow::Result<()> {
     // Setup simulator
@@ -240,12 +241,26 @@ async fn blind_signing_disable_interrupted() -> anyhow::Result<()> {
         .await?;
     assert!(info.flags.contains(AppFlags::BLIND_SIGNING));
 
-    // Return to the settings page and disable blind signing, without exiting
+    // Return to the settings page and select disabled for blind signing
     press_until(&s, Button::Right, "Settings").await;
     s.button(Button::Both, Action::PressAndRelease).await?;
     press_until(&s, Button::Right, "Blind signing").await;
     s.button(Button::Both, Action::PressAndRelease).await?;
     press_until(&s, Button::Right, "Disabled").await;
+
+    // The change is not applied while the setting is being edited
+    let info = t
+        .request::<AppInfoResp>(AppInfoReq {}, &mut buff, timeout)
+        .await?;
+    assert!(info.flags.contains(AppFlags::BLIND_SIGNING));
+
+    // Back out of the setting to apply this, without exiting the settings page
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let info = t
+        .request::<AppInfoResp>(AppInfoReq {}, &mut buff, timeout)
+        .await?;
+    assert!(!info.flags.contains(AppFlags::BLIND_SIGNING));
 
     // Replace the settings page with a key request
     let _ = t
@@ -258,6 +273,70 @@ async fn blind_signing_disable_interrupted() -> anyhow::Result<()> {
         .request::<AppInfoResp>(AppInfoReq {}, &mut buff, timeout)
         .await?;
     assert!(!info.flags.contains(AppFlags::BLIND_SIGNING));
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check a blind message with an invalid length is rejected, and can be
+/// retried within the same transaction (MOB-2026-L7)
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_blind_message_length_retry() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, t) = setup(None).await;
+
+    // Blind signing is disabled by default, enable via settings
+    enable_blind_signing(&s).await;
+
+    // Run rejection and retry test
+    blind_message_length_retry(t, || approve_tx(&s, 13, BUTTONS_BLIND)).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Check a fog ID change applies once the user backs out of the setting, and
+/// is not lost if the host replaces the settings page before the user exits this
+#[tokio::test(flavor = "multi_thread")]
+async fn fog_id_change_interrupted() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, mut t) = setup(None).await;
+    let mut buff = [0u8; 256];
+    let timeout = Duration::from_secs(1);
+
+    // Open the settings page (this opens on the fog ID entry, matched by
+    // value as the title is misread by the simulator OCR) and change the
+    // fog ID, without exiting
+    press_until(&s, Button::Right, "Settings").await;
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    press_until(&s, Button::Right, "MainNet").await;
+
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    press_until(&s, Button::Right, "TestNet").await;
+
+    // Back out of the setting to apply this, without exiting the settings page
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Replace the settings page with a key request
+    let _ = t
+        .request::<WalletKeyResp>(WalletKeyReq::new(0), &mut buff, timeout)
+        .await;
+    press_until(&s, Button::Left, "Sync Wallet?").await;
+
+    // Complete the key request, returning to the menu
+    approve_wallet_sync(&s).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // The settings page must show the updated fog ID
+    press_until(&s, Button::Right, "Settings").await;
+    s.button(Button::Both, Action::PressAndRelease).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(screen_contains(&s, "TestNet").await, "fog ID change lost");
 
     // Exit simulator
     d.exit(s).await?;

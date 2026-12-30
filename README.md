@@ -124,7 +124,7 @@ To exercise all functionality on a physical nanosplus (from the `tests` director
 - `cargo run -- --target hid tx --input vectors/tx3.json` will execute a block version >=3 transaction (with summary) on the attached ledger device
 
 The `mlsag` test also sets the message directly and requires blind signing to be enabled.
-Blind signing is disabled by default and resets to disabled each time the app is started.
+Blind signing is disabled by default and resets to disabled each time the app is started. Disabling blind signing cancels any blind transaction awaiting approval.
 
 See `ledger-mob-tests --help` for more tests and configuration options.
 

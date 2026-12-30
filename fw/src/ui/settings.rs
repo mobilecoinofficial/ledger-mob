@@ -20,7 +20,7 @@ use super::{clear_screen, UiResult};
 /// Settings entry indices, left / right move between entries and both
 /// buttons select the entry for editing (or exit for `ENTRY_BACK`). While
 /// editing, left / right cycle through the setting options and both buttons
-/// return to entry selection.
+/// apply the displayed option and return to entry selection.
 const ENTRY_FOG: usize = 0;
 const ENTRY_BLIND: usize = 1;
 const ENTRY_BACK: usize = 2;
@@ -30,8 +30,15 @@ const ENTRY_BACK: usize = 2;
 pub struct Settings {
     entry: usize,
     editing: bool,
+
+    /// Displayed options, these differ from the applied
+    /// settings only while a setting is being edited
     fog_id_index: usize,
     blind_signing: bool,
+
+    /// Applied settings, updated on leaving edit mode
+    applied_fog_id_index: usize,
+    applied_blind_signing: bool,
 }
 
 impl Settings {
@@ -42,26 +49,43 @@ impl Settings {
             editing: false,
             fog_id_index,
             blind_signing,
+            applied_fog_id_index: fog_id_index,
+            applied_blind_signing: blind_signing,
         }
     }
 
-    /// Displayed blind signing setting
+    /// Applied blind signing setting
     pub fn blind_signing(&self) -> bool {
-        self.blind_signing
+        self.applied_blind_signing
     }
 
-    /// Handle button events, returning the selected fog ID on exit.
-    /// Blind signing changes apply immediately, see [Settings::blind_signing]
-    pub fn update(&mut self, btn: &ButtonEvent) -> UiResult<FogId> {
+    /// Applied fog ID setting
+    pub fn fog_id(&self) -> FogId {
+        FOG_IDS[self.applied_fog_id_index]
+    }
+
+    /// Handle button events. A setting change is applied when the user
+    /// backs out of editing that setting rather than on exiting the page,
+    /// see [Settings::fog_id] and [Settings::blind_signing]
+    pub fn update(&mut self, btn: &ButtonEvent) -> UiResult {
         match (btn, self.editing, self.entry) {
             // Both buttons exit on the back entry
-            (ButtonEvent::BothButtonsRelease, _, ENTRY_BACK) => {
-                UiResult::Exit(FOG_IDS[self.fog_id_index])
+            (ButtonEvent::BothButtonsRelease, _, ENTRY_BACK) => UiResult::Exit(()),
+
+            // Both buttons select a setting for editing
+            (ButtonEvent::BothButtonsRelease, false, _) => {
+                self.editing = true;
+                UiResult::Update
             }
 
-            // Both buttons select a setting for editing, or return to selection
-            (ButtonEvent::BothButtonsRelease, editing, _) => {
-                self.editing = !editing;
+            // Both buttons while editing apply the displayed
+            // option for this setting and return to selection
+            (ButtonEvent::BothButtonsRelease, true, entry) => {
+                match entry {
+                    ENTRY_FOG => self.applied_fog_id_index = self.fog_id_index,
+                    _ => self.applied_blind_signing = self.blind_signing,
+                }
+                self.editing = false;
                 UiResult::Update
             }
 

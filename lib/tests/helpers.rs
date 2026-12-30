@@ -227,7 +227,8 @@ pub async fn enable_blind_signing(h: &GenericHandle) {
 }
 
 /// Check whether the current screen contains the provided text
-async fn screen_contains(h: &GenericHandle, text: &str) -> bool {
+#[allow(unused)]
+pub async fn screen_contains(h: &GenericHandle, text: &str) -> bool {
     let events = h.events(EventFilter::CurrentScreen).await.unwrap();
     events.iter().any(|e| e.text.contains(text))
 }
@@ -243,7 +244,10 @@ pub async fn press_until(h: &GenericHandle, b: Button, text: &str) {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
-    panic!("Failed to navigate to '{text}'");
+    let events = h.events(EventFilter::CurrentScreen).await.unwrap();
+    let screen: Vec<_> = events.iter().map(|e| e.text.as_str()).collect();
+
+    panic!("Failed to navigate to '{text}', screen: {screen:?}");
 }
 
 /// Run transaction approval UI where required for tests
