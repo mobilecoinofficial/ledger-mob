@@ -2662,6 +2662,7 @@ version = "0.17.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.21.7",
  "clap",
  "curve25519-dalek",
  "ed25519-dalek",

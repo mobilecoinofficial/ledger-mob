@@ -88,6 +88,47 @@ async fn mob_ident_long_uri_rejected() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Status word for `ledger_mob_core::engine::Error::InvalidText`
+const INVALID_TEXT_STATUS: (u8, u8) = (0x6d, 0x12);
+
+/// An identity request with a URI the device can not show unambiguously
+/// must be refused with a status that says why (rather than a generic
+/// error), and the device must remain usable afterwards
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "ident"), ignore = "requires ident feature to run")]
+async fn mob_ident_invalid_uri_rejected() -> anyhow::Result<()> {
+    let v = &VECTORS[0];
+    let (d, s, mut t) = setup(Some(format!("hex:{}", hex::encode(v.seed())))).await;
+
+    let mut buff = [0u8; 256];
+    let challenge = [0xaau8; 32];
+
+    // Line break, trailing space, empty
+    for uri in ["ssh://a\nb", "https://bank.com ", ""] {
+        let req = IdentSignReq::new(v.index, uri, &challenge);
+        let r = t
+            .request::<TxInfo>(req, &mut buff, Duration::from_secs(1))
+            .await;
+
+        match r {
+            Err(ledger_lib::Error::UnknownStatus(a, b)) => {
+                assert_eq!((a, b), INVALID_TEXT_STATUS, "{uri:?}")
+            }
+            r => panic!("expected {uri:?} to be refused as invalid text, got: {r:?}"),
+        }
+    }
+
+    // Device is still responsive, a normal identity request succeeds
+    ledger_mob_tests::ident::test(t, || approve_ident(&s), v)
+        .await
+        .expect("Test run failed");
+
+    // Exit simulator
+    d.exit(s).await.expect("Target exit failed");
+
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[cfg_attr(not(feature = "ident"), ignore = "requires ident feature to run")]
 async fn mob_ident() -> anyhow::Result<()> {

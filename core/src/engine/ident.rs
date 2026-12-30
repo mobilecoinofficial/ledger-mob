@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use strum::{EnumIter, EnumString};
 
 use super::{Error, Output};
-use crate::helpers::is_displayable_text;
+use crate::helpers::is_displayable_uri;
 
 /// Maximum URI / challenge lengths, shared with the APDU decoder which
 /// enforces them so [Ident] and [super::Event] buffers can always hold a
@@ -41,19 +41,20 @@ pub struct Ident {
 impl Ident {
     /// Create a new ident context
     pub fn new(identity_index: u32, uri: &str, challenge: &[u8]) -> Result<Self, Error> {
-        // Check the URI is displayable and error if this is not the case
-        if !is_displayable_text(uri) {
+        // Check the URI can be shown in full and unambiguously, the key is
+        // derived from the exact URI so the user must be able to see all of it
+        if !is_displayable_uri(uri) {
             return Err(Error::InvalidText);
         }
 
         // Check the uri and challenge lengths are within bounds
         // (already enforced by `IdentSignReq::decode`, kept as defence in depth)
         if uri.len() > IDENT_MAX_URI_LEN || challenge.len() > IDENT_MAX_CHALLENGE_LEN {
-            return Err(Error::InvalidText);
+            return Err(Error::InvalidLength);
         }
 
-        let identity_uri = String::from_str(uri).map_err(|_| Error::InvalidText)?;
-        let challenge = Vec::try_from(challenge).map_err(|_| Error::InvalidText)?;
+        let identity_uri = String::from_str(uri).map_err(|_| Error::InvalidLength)?;
+        let challenge = Vec::try_from(challenge).map_err(|_| Error::InvalidLength)?;
 
         Ok(Self {
             identity_index,
@@ -133,13 +134,46 @@ mod test {
 
         assert!(Ident::new(1, "ssh://user@example.com", &challenge).is_ok());
 
-        for uri in ["ssh://a\nb", "ssh://caf\u{e9}", "\x7f", "ssh://\u{1f600}"] {
+        for uri in [
+            "ssh://a\nb",
+            "ssh://caf\u{e9}",
+            "\x7f",
+            "ssh://\u{1f600}",
+            // Empty or blank, shown as an empty page
+            "",
+            "   ",
+            // Spaces, invisible at the start or end of a line
+            "ssh://a b",
+            "https://bank.com ",
+            " https://bank.com",
+        ] {
             assert_eq!(
                 Ident::new(1, uri, &challenge).map(|_| ()),
                 Err(Error::InvalidText),
                 "{uri:?}"
             );
         }
+    }
+
+    /// Lengths are checked separately to content
+    #[test]
+    fn lengths_are_bounded() {
+        use super::{IDENT_MAX_CHALLENGE_LEN, IDENT_MAX_URI_LEN};
+
+        let long_uri = core::str::from_utf8(&[b'a'; IDENT_MAX_URI_LEN + 1]).unwrap();
+        let uri = &long_uri[..IDENT_MAX_URI_LEN];
+        let challenge = [0xaau8; IDENT_MAX_CHALLENGE_LEN + 1];
+
+        assert!(Ident::new(1, uri, &challenge[..IDENT_MAX_CHALLENGE_LEN]).is_ok());
+
+        assert_eq!(
+            Ident::new(1, long_uri, &challenge[..32]).map(|_| ()),
+            Err(Error::InvalidLength),
+        );
+        assert_eq!(
+            Ident::new(1, uri, &challenge).map(|_| ()),
+            Err(Error::InvalidLength),
+        );
     }
 
     #[test]

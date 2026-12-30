@@ -354,14 +354,11 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                 },
                 // Reject new identity requests if engine is not idle or approval is pending (MOB-2026-H2, V-003)
             ) if s.is_idle() => {
-                // Setup identity context
-                if self
-                    .function
-                    .ident_init(*ident_index, ident_uri, challenge)
-                    .is_err()
-                {
+                // Setup identity context, returning the reason a request
+                // is refused so the host can report this
+                if let Err(e) = self.function.ident_init(*ident_index, ident_uri, challenge) {
                     self.state = State::Error;
-                    return Err(Error::Unknown);
+                    return Err(e);
                 }
 
                 // Re-seed digest so approval is bound to this request
@@ -1539,6 +1536,29 @@ mod test {
 
         e.ident_approve(true, &digest2);
         assert_eq!(e.state(), State::Ident(IdentState::Approved));
+    }
+
+    /// An identity request the device can not display is refused with the
+    /// reason, rather than a generic error, and does not block later requests
+    #[cfg(feature = "ident")]
+    #[test]
+    fn ident_sign_invalid_text_rejected() {
+        let mut e = Engine::new(TestDriver::new());
+
+        let req = |uri: &str| Event::IdentSign {
+            ident_index: 0,
+            ident_uri: heapless::String::try_from(uri).unwrap(),
+            challenge: heapless::Vec::from_slice(&[0xaa; 32]).unwrap(),
+        };
+
+        for uri in ["ssh://a\nb", "ssh://a.com ", ""] {
+            assert_eq!(e.update(&req(uri)), Err(Error::InvalidText), "{uri:?}");
+            assert_eq!(e.state(), State::Error);
+            assert!(e.ident().is_none());
+        }
+
+        e.update(&req("ssh://a.com")).expect("Ident request");
+        assert_eq!(e.state(), State::Ident(IdentState::Pending));
     }
 
     #[test]

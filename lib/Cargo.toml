@@ -55,6 +55,7 @@ mc-transaction-signer = { version = "7.2" }
 mc-transaction-summary = { version = "7.2" }
 
 [dev-dependencies]
+base64 = "0.21.0"
 toml = "0.5.9"
 portpicker = "0.1.1"
 serde = { version = "1.0.144", features = ["derive"] }

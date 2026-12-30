@@ -175,7 +175,7 @@ where
 
     // Issue identity request, approving once the prompt is displayed
     let challenge: [u8; 32] = rand::random();
-    let (r, _) = tokio::join!(d.identity(v.index, v.uri, &challenge), async {
+    let (r, _) = tokio::join!(d.identity(v.index, v.uri, &challenge, 10), async {
         if wait_state(&mut watch, TxState::IdentPending, Duration::from_secs(10)).await {
             watch.exclusive(approve()).await;
         }

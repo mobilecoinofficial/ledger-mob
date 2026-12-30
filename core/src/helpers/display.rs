@@ -25,6 +25,16 @@ pub fn is_displayable_text(s: &str) -> bool {
     s.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
 
+/// Check a URI can be shown unambiguously: non-empty, visible ASCII
+/// (`0x21..=0x7e`).
+///
+/// Spaces are refused as well as anything [is_displayable_text] refuses, one
+/// at the start or end of a (centred) line can not be seen, and a URI is
+/// never valid with one. An empty URI would show as a blank page.
+pub fn is_displayable_uri(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
 /// Per-token information
 struct TokenInfo {
     pub id: u64,
@@ -457,6 +467,24 @@ mod test {
         assert!(!is_displayable_text("\x7f"));
         assert!(!is_displayable_text("caf\u{e9}"));
         assert!(!is_displayable_text("\u{1f600}"));
+    }
+
+    #[test]
+    fn displayable_uri() {
+        assert!(is_displayable_uri("ssh://user@example.com:22/path?q=1"));
+        assert!(is_displayable_uri("!~"));
+
+        // Empty, and spaces anywhere, are refused
+        assert!(!is_displayable_uri(""));
+        assert!(!is_displayable_uri(" "));
+        assert!(!is_displayable_uri(" https://bank.com"));
+        assert!(!is_displayable_uri("https://bank.com "));
+        assert!(!is_displayable_uri("https://bank.com/a b"));
+
+        // As is anything that is not displayable text
+        assert!(!is_displayable_uri("a\nb"));
+        assert!(!is_displayable_uri("\x7f"));
+        assert!(!is_displayable_uri("caf\u{e9}"));
     }
 
     #[test]
