@@ -158,6 +158,12 @@ impl RingSigner {
     /// out-pointer based init to avoid stack allocation
     /// used by `Function::ring_sign_init`
     /// see: https://doc.rust-lang.org/core/mem/union.MaybeUninit.html#out-pointers
+    ///
+    /// # Safety
+    ///
+    /// `p` must be valid for writes of `Self`. On `Ok` every field has been
+    /// written. On `Err` `*p` MUST be left untouched (uninitialised): the caller
+    /// does not drop it, so all fallible work must complete before the first write.
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(feature = "noinline", inline(never))]
     pub(crate) unsafe fn init(

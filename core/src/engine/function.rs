@@ -63,6 +63,10 @@ impl Function {
     ///
     /// this uses out-pointer based init to avoid stack allocation
     /// see: <https://doc.rust-lang.org/core/mem/union.MaybeUninit.html#out-pointers>
+    ///
+    /// On error the context is left empty (no function) and nothing is
+    /// dropped, `RingSigner::init` must not write to the out-pointer when
+    /// returning `Err`.
     #[cfg(feature = "mlsag")]
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(feature = "noinline", inline(never))]
@@ -137,6 +141,10 @@ impl Function {
     ///
     /// this uses out-pointer based init to avoid stack allocation
     /// see: <https://doc.rust-lang.org/core/mem/union.MaybeUninit.html#out-pointers>
+    ///
+    /// On error the context is left empty (no function) and nothing is
+    /// dropped, `Summarizer::init` must not write to the out-pointer when
+    /// returning `Err`.
     #[cfg(feature = "summary")]
     #[cfg_attr(feature = "noinline", inline(never))]
     pub fn summarizer_init(
@@ -259,15 +267,20 @@ mod test {
     use mc_util_from_random::FromRandom;
     use rand::random;
 
-    use super::Function;
+    use super::super::ring::RING_SIZE;
+    use super::{Error, Function};
 
     // Set function container to ident mode
     fn ident_init(f: &mut Function) {
         f.ident_init(0, "test.lol", &random::<[u8; 32]>()).unwrap();
     }
 
-    // Set function container to summary generator mode
-    fn summary_init(f: &mut Function) {
+    // Attempt to set function container to summary generator mode
+    fn summary_init_with(
+        f: &mut Function,
+        num_outputs: usize,
+        num_inputs: usize,
+    ) -> Result<(), Error> {
         let account = Account::new(
             RistrettoPrivate::from_random(&mut rand::rng()).into(),
             RistrettoPrivate::from_random(&mut rand::rng()).into(),
@@ -283,16 +296,26 @@ mod test {
         f.summarizer_init(
             &[0u8; 32],
             BlockVersion::THREE,
-            3,
-            2,
+            num_outputs,
+            num_inputs,
             account.view_private_key(),
             &change,
         )
-        .unwrap();
+        .map(|_| ())
     }
 
-    // Set function container to ring signing mode
-    fn ring_init(f: &mut Function) {
+    // Set function container to summary generator mode
+    fn summary_init(f: &mut Function) {
+        summary_init_with(f, 3, 2).unwrap();
+    }
+
+    // Attempt to set function container to ring signing mode
+    fn ring_init_with(
+        f: &mut Function,
+        ring_size: usize,
+        real_index: usize,
+        message: &[u8],
+    ) -> Result<(), Error> {
         let account = Account::new(
             RistrettoPrivate::from_random(&mut rand::rng()).into(),
             RistrettoPrivate::from_random(&mut rand::rng()).into(),
@@ -303,16 +326,21 @@ mod test {
         let onetime_private_key = RistrettoPrivate::from_random(&mut rand::rng());
 
         f.ring_signer_init(
-            11,
-            3,
+            ring_size,
+            real_index,
             account.view_private_key(),
             &change_spend_private.into(),
             random(),
-            &random::<[u8; 32]>(),
+            message,
             2,
             Some(onetime_private_key.into()),
         )
-        .unwrap();
+        .map(|_| ())
+    }
+
+    // Set function container to ring signing mode
+    fn ring_init(f: &mut Function) {
+        ring_init_with(f, 11, 3, &random::<[u8; 32]>()).unwrap();
     }
 
     // Attempt summarizer init with invalid arguments (no inputs)
@@ -392,6 +420,90 @@ mod test {
                 // Call next state
                 states[j](&mut f);
             }
+        }
+    }
+
+    /// Miri test for failed summarizer init (MOB-2026-M5), the failed init
+    /// must leave the container empty and must not drop uninitialised memory
+    #[test]
+    fn miri_function_summary_init_fail() {
+        // (num_outputs, num_inputs), rejected by `Summarizer::init`
+        for (num_outputs, num_inputs) in [(3, 0), (0, 2), (0, 0)] {
+            let mut f = Function::new();
+
+            // Failure from an empty container
+            assert_eq!(
+                summary_init_with(&mut f, num_outputs, num_inputs),
+                Err(Error::SummaryInitFailed)
+            );
+            assert!(f.summarizer_ref().is_none());
+
+            // Clear then re-init
+            f.clear();
+            summary_init(&mut f);
+            assert!(f.summarizer_ref().is_some());
+
+            // Failure over a live context (previous context must be dropped)
+            assert_eq!(
+                summary_init_with(&mut f, num_outputs, num_inputs),
+                Err(Error::SummaryInitFailed)
+            );
+            assert!(f.summarizer_ref().is_none());
+
+            // Re-init without an explicit clear, then clear again
+            summary_init(&mut f);
+            assert!(f.summarizer_ref().is_some());
+            f.clear();
+            assert!(f.summarizer_ref().is_none());
+        }
+    }
+
+    /// Miri test for failed ring signer init (MOB-2026-M5), the failed init
+    /// must leave the container empty and must not drop uninitialised memory
+    #[test]
+    fn miri_function_ring_init_fail() {
+        let message = [0u8; 32];
+        let long_message = [0u8; 67];
+
+        // (ring_size, real_index, message), rejected by `RingSigner::init`
+        let cases: &[(usize, usize, &[u8])] = &[
+            // ring_size > RING_SIZE
+            (RING_SIZE + 1, 3, &message),
+            // real_index > RING_SIZE
+            (RING_SIZE, RING_SIZE + 1, &message),
+            // real_index > ring_size
+            (5, 6, &message),
+            // message > MESSAGE_MAX
+            (RING_SIZE, 3, &long_message),
+        ];
+
+        for (ring_size, real_index, message) in cases {
+            let mut f = Function::new();
+
+            // Failure from an empty container
+            assert_eq!(
+                ring_init_with(&mut f, *ring_size, *real_index, message),
+                Err(Error::RingInitFailed)
+            );
+            assert!(f.ring_signer_ref().is_none());
+
+            // Clear then re-init
+            f.clear();
+            ring_init(&mut f);
+            assert!(f.ring_signer_ref().is_some());
+
+            // Failure over a live context (previous context must be dropped)
+            assert_eq!(
+                ring_init_with(&mut f, *ring_size, *real_index, message),
+                Err(Error::RingInitFailed)
+            );
+            assert!(f.ring_signer_ref().is_none());
+
+            // Re-init without an explicit clear, then clear again
+            ring_init(&mut f);
+            assert!(f.ring_signer_ref().is_some());
+            f.clear();
+            assert!(f.ring_signer_ref().is_none());
         }
     }
 }
