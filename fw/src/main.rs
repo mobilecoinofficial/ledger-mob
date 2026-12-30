@@ -322,13 +322,13 @@ fn handle_btn<RNG: CryptoRng>(
             // page and a completed change must not be lost (MOB-2026-M2)
 
             // Update fog id (only written on change to avoid needless NVM writes)
-            let fog_id = a.fog_id();
+            let fog_id = a.applied_fog_id();
             if fog_id != platform_get_fog_id() {
                 platform_set_fog_id(&fog_id);
             }
 
             // Update blind signing (session-scoped, disabled on app start)
-            engine.set_blind_signing(a.blind_signing());
+            engine.set_blind_signing(a.applied_blind_signing());
 
             r
         }
@@ -463,23 +463,25 @@ fn handle_apdu<RNG: CryptoRng>(
 
     // WIP: user acknowledgement screens etc.
     // to be moved once i've worked out how to wire this best
-    match &evt {
+    let requires_unlock = match &evt {
         Event::GetWalletKeys { .. }
         | Event::GetSubaddressKeys { .. }
-        | Event::GetKeyImage { .. }
-            if !engine.is_unlocked() && !ui.state.is_key_request() =>
-        {
-            // Update UI to key request acknowledge state
-            ui.state = UiState::KeyRequest(SyncApprover::new());
+        | Event::GetKeyImage { .. } => true,
+        // Memo HMACs require the same approval (MOB-2026-M3), in other states
+        // the engine rejects these so must not replace the current page
+        Event::TxSignMemo { .. } => matches!(engine.state(), State::BuildMemos(..)),
+        _ => false,
+    };
+    if requires_unlock && !engine.is_unlocked() && !ui.state.is_key_request() {
+        // Update UI to key request acknowledge state
+        ui.state = UiState::KeyRequest(SyncApprover::new());
 
-            // Return empty APDU to signify late response
-            // TODO: check on how other apps do this
-            comm.tx_length = 0;
-            comm.reply_ok();
+        // Return empty APDU to signify late response
+        // TODO: check on how other apps do this
+        comm.tx_length = 0;
+        comm.reply_ok();
 
-            return true;
-        }
-        _ => (),
+        return true;
     }
 
     // Update engine

@@ -54,7 +54,9 @@
 //! 1. Issue [`TxInit`][ledger_mob_apdu::tx::TxInit] with transaction options to start a transaction operation
 //! 2. Generate and sign memos
 //!     1. Issue [`TxMemoSign`][ledger_mob_apdu::tx::TxMemoSign] to fetch a [`TxMemoSig`][ledger_mob_apdu::tx::TxMemoSig]
-//!        APDU containing a signature for the provided memo
+//!        APDU containing a signature for the provided memo. Memo signing requires the user to
+//!        have approved wallet sync (as for key requests), until then requests are refused and
+//!        must be re-issued once the app reports as unlocked in its [`AppInfoResp`][ledger_mob_apdu::app_info::AppInfoResp]
 //! 3. Build transaction summary to generate message for signing (see: [MCIP#52](https://github.com/mobilecoinfoundation/mcips/pull/52))
 //!     1. Issue [`TxSummaryInit`][ledger_mob_apdu::tx::TxSummaryInit] to start summary generation
 //!     2. Add N outputs and unblinding information using [`TxSummaryAddTxOut`][ledger_mob_apdu::tx::TxSummaryAddTxOut] followed by [`TxSummaryAddTxOutUnblinding`][ledger_mob_apdu::tx::TxSummaryAddTxOutUnblinding]
