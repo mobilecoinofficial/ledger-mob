@@ -79,6 +79,10 @@ bitflags::bitflags! {
         /// Indicates app is unlocked for key requests
         const UNLOCKED = 1 << 0;
 
+        /// Indicates blind signing is currently enabled,
+        /// otherwise the app rejects `TxSetMessage` with an engine error
+        const BLIND_SIGNING = 1 << 1;
+
         /// Indicates app has tx summary feature
         const HAS_TX_SUMMARY = 1 << 8;
     }
@@ -262,7 +266,12 @@ mod test {
         let name = "TEST NAME";
         let version = "TEST VERSION";
 
-        let apdu = AppInfoResp::new(1, name, version, AppFlags::UNLOCKED);
+        let apdu = AppInfoResp::new(
+            1,
+            name,
+            version,
+            AppFlags::UNLOCKED | AppFlags::BLIND_SIGNING,
+        );
 
         let mut buff = [0u8; 128];
         encode_decode_apdu(&mut buff, &apdu);

@@ -71,7 +71,11 @@ impl TxInit {
     }
 }
 
-/// Set the message for the transaction
+/// Set the message for the transaction (blind signing)
+///
+/// Bypasses transaction summary verification, the app rejects this request
+/// unless blind signing has been enabled by the user in the device settings
+/// (see `AppFlags::BLIND_SIGNING`). The message must be exactly 32 bytes.
 ///
 /// ## Encoding:
 /// ```text

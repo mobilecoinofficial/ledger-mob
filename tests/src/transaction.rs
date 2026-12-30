@@ -382,6 +382,76 @@ where
     Ok(())
 }
 
+/// Check a blind message with an invalid length is rejected, and that the
+/// same transaction can be retried with a valid message (MOB-2026-L7).
+///
+/// Blind signing must be enabled prior to calling this.
+pub async fn blind_message_length_retry<T, A>(t: T, approve: impl Fn() -> A) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    A: Future<Output = ()>,
+{
+    let d = DeviceHandle::from(t);
+    let mut tx = d.transaction_handle(0, 0, 1, 3).await?;
+
+    // Rejected by the device, without changing the transaction state
+    for n in [31, 33] {
+        let r = tx.set_message(&[0xaa; 64][..n]).await;
+        assert!(
+            matches!(r, Err(ref e) if !matches!(e, Error::DigestMismatch)),
+            "expected length {n} to be rejected by the device, got: {r:?}"
+        );
+        assert_eq!(state(&mut tx).await?, TxState::SignMemos);
+    }
+
+    // A valid message is then accepted by the same handle
+    tx.set_message(&[0xaa; 32]).await?;
+    assert_eq!(state(&mut tx).await?, TxState::Pending);
+
+    approve().await;
+    tx.await_approval(10).await?;
+
+    tx.complete().await?;
+
+    Ok(())
+}
+
+/// Check blind signing is rejected by default, and that the same transaction
+/// can be retried once this has been enabled (MOB-2026-M2)
+pub async fn blind_signing_retry<T, E, A>(
+    t: T,
+    enable: impl Fn() -> E,
+    approve: impl Fn() -> A,
+) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    E: Future<Output = ()>,
+    A: Future<Output = ()>,
+{
+    let d = DeviceHandle::from(t);
+    let mut tx = d.transaction_handle(0, 0, 1, 3).await?;
+
+    // Rejected by default, without changing the transaction state
+    let r = tx.set_message(&[0xaa; 32]).await;
+    assert!(
+        matches!(r, Err(Error::BlindSigningDisabled)),
+        "expected blind signing disabled, got: {r:?}"
+    );
+    assert_eq!(state(&mut tx).await?, TxState::SignMemos);
+
+    // Accepted by the same handle once enabled
+    enable().await;
+    tx.set_message(&[0xaa; 32]).await?;
+    assert_eq!(state(&mut tx).await?, TxState::Pending);
+
+    approve().await;
+    tx.await_approval(10).await?;
+
+    tx.complete().await?;
+
+    Ok(())
+}
+
 /// Check a transaction can be retried following an approval timeout,
 /// without requiring the user to dismiss the stale approval prompt.
 pub async fn retry_after_timeout<'a, T, F>(

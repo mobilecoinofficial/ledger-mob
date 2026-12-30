@@ -73,6 +73,10 @@ pub enum Error {
     #[cfg_attr(feature = "thiserror", error("summary incomplete"))]
     SummaryIncomplete = 0x10,
 
+    /// Blind signing is disabled, enable via device settings
+    #[cfg_attr(feature = "thiserror", error("blind signing disabled"))]
+    BlindSigningDisabled = 0x11,
+
     /// Unknown / not-yet defined error (placeholder)
     #[cfg_attr(feature = "thiserror", error("unknown"))]
     Unknown = 0xf0,

@@ -57,6 +57,11 @@ pub enum Error {
     #[error("Operation rejected by user")]
     UserDenied,
 
+    /// Device rejected a blind signing request, blind signing must be
+    /// enabled in the app settings on the device
+    #[error("Blind signing is disabled, enable it in the device app settings")]
+    BlindSigningDisabled,
+
     /// Invalid key in response
     #[error("Invalid key object")]
     InvalidKey,

@@ -71,7 +71,7 @@ pub enum Event {
         payload: [u8; 48],
     },
 
-    /// Set transaction message
+    /// Set transaction message (blind signing, must be enabled on the device)
     TxSetMessage(heapless::Vec<u8, 64>),
 
     /// Set transaction summary

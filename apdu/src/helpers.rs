@@ -1,7 +1,6 @@
 //! APDU encode/decode helpers
 //!
 // Copyright (c) 2022-2023 The MobileCoin Foundation
-#![allow(unused)]
 
 /// encdec helper module for scalars
 pub(crate) mod scalar {
@@ -124,9 +123,8 @@ pub(crate) mod pri_key {
 
 /// encdec helper module for compressed points
 pub(crate) mod pt {
-    use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
+    use curve25519_dalek::ristretto::CompressedRistretto;
     use ledger_proto::ApduError;
-    use mc_crypto_keys::CompressedRistrettoPublic;
 
     pub fn enc<P: AsRef<[u8; 32]>>(p: P, buff: &mut [u8]) -> Result<usize, ApduError> {
         let d: &[u8; 32] = p.as_ref();
@@ -140,7 +138,7 @@ pub(crate) mod pt {
         Ok(d.len())
     }
 
-    pub fn enc_len<P: AsRef<[u8; 32]>>(p: P) -> Result<usize, ApduError> {
+    pub fn enc_len<P: AsRef<[u8; 32]>>(_p: P) -> Result<usize, ApduError> {
         Ok(32)
     }
 

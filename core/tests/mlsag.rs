@@ -14,6 +14,9 @@ async fn mlsag() -> anyhow::Result<()> {
 
     let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
 
+    // The ring signature test sets the message directly (blind signing)
+    e.enable_blind_signing();
+
     ledger_mob_tests::mlsag::test(e.clone(), || approve_tx(&e), mnemonic, RING_SIZE)
         .await
         .unwrap();
