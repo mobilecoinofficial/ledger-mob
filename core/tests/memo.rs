@@ -119,3 +119,11 @@ async fn memo_lost_response() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+/// A memo waiting for approval is not signed in another transaction (MOB-2026-M3)
+#[tokio::test(flavor = "multi_thread")]
+async fn memo_approval_wait_detects_reset() -> anyhow::Result<()> {
+    let e = TestEngine::new(Engine::new(TestDriver::new([0u8; 64])));
+
+    ledger_mob_tests::memo::approval_wait_detects_reset(e.clone(), || unlock(&e)).await
+}

@@ -79,3 +79,17 @@ async fn memo_authenticated_sender() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memo_approval_wait_detects_reset() -> anyhow::Result<()> {
+    // Setup simulator
+    let (d, s, t) = setup(None).await;
+
+    // Run memo approval reset test
+    memo::approval_wait_detects_reset(t, || approve_wallet_sync(&s)).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}

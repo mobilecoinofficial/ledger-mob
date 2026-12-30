@@ -8,7 +8,7 @@ use futures::executor::block_on;
 use ledger_lib::Device;
 use ledger_mob_apdu::{
     state::TxState,
-    tx::{TxMemoSig, TxMemoSign},
+    tx::{TxInfo, TxInfoReq, TxMemoSig, TxMemoSign},
 };
 
 use mc_core::{
@@ -71,6 +71,7 @@ impl<T: Device> TransactionHandle<T> {
     ) -> Result<[u8; 16], Error> {
         let mut buff_a = [0u8; 256];
         let mut buff_b = [0u8; 256];
+        let mut buff_c = [0u8; 256];
 
         // TODO: device state has tx_out_private_key,
         // other memo keys recoverable from target_subaddress,
@@ -110,10 +111,20 @@ impl<T: Device> TransactionHandle<T> {
             Err(e) if is_approval_required(&e) => {
                 wait_unlocked(&self.t, request_timeout, self.info.user_timeout).await?;
 
-                self.t
-                    .lock()
-                    .await
-                    .request::<TxMemoSig>(tx_memo_sign, &mut buff_b, request_timeout)
+                // The device is not locked while waiting on the user, so
+                // another handle may have reset this transaction and started
+                // its own. Check this is still the open transaction, holding
+                // the device until the request is re-issued, so the memo is
+                // never signed as part of another transaction.
+                let mut t = self.t.lock().await;
+
+                let info = t
+                    .request::<TxInfo>(TxInfoReq {}, &mut buff_c, request_timeout)
+                    .await?;
+                check_state(info.state, TxState::SignMemos)?;
+                check_digest(&info.digest, &self.state.borrow().digest)?;
+
+                t.request::<TxMemoSig>(tx_memo_sign, &mut buff_b, request_timeout)
                     .await?
             }
             Err(e) => return Err(e),

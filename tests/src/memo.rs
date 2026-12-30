@@ -13,6 +13,7 @@ use mc_account_keys::{AccountKey, PublicAddress, ShortAddressHash};
 use mc_core::{
     account::{Account, RingCtAddress},
     consts::DEFAULT_SUBADDRESS_INDEX,
+    keys::{SubaddressViewPublic, TxOutPublic},
     slip10::{Mnemonic, Slip10KeyGenerator},
     subaddress::Subaddress,
 };
@@ -27,7 +28,10 @@ use mc_util_from_random::FromRandom;
 
 use ledger_lib::Device;
 
-use ledger_mob::{tx::DeviceMemoSigner, DeviceHandle, Error};
+use ledger_mob::{
+    tx::{DeviceMemoSigner, TransactionHandle},
+    DeviceHandle, Error,
+};
 use ledger_mob_apdu::{state::TxState, tx::*};
 
 /// Test memo HMAC signing and verification
@@ -413,4 +417,77 @@ where
     assert_eq!(first, sign().await?);
 
     Ok(())
+}
+
+/// Test a memo deferred pending approval is not signed in another transaction,
+/// where its own transaction is reset while waiting on the user (MOB-2026-M3)
+///
+/// Note: this requires a locked app, and the `approve` function to approve wallet sync
+pub async fn approval_wait_detects_reset<T, F>(t: T, approve: impl Fn() -> F) -> anyhow::Result<()>
+where
+    T: Device + Send,
+    F: Future<Output = ()>,
+{
+    let d = DeviceHandle::from(t);
+    let tx_a = d.transaction_handle(0, 1, 1, 10).await?;
+
+    let target = Account::new(
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+        RistrettoPrivate::from_random(&mut rand::rng()).into(),
+    )
+    .subaddress(10);
+    let tx_out_public_key = create_tx_out_public_key(
+        &RistrettoPrivate::from_random(&mut rand::rng()),
+        target.spend_public_key().as_ref(),
+    )
+    .into();
+    let view_public = target.view_public_key();
+
+    // While the signing request is waiting on the user, start another
+    // transaction (resetting the first) and sign a memo with this, which
+    // also waits on the user, then approve
+    let (first, second) = tokio::join!(sign_memo(&tx_a, &tx_out_public_key, &view_public), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let tx_b = d.transaction_handle(0, 1, 1, 10).await?;
+
+        let (r, _) = tokio::join!(sign_memo(&tx_b, &tx_out_public_key, &view_public), async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+
+            approve().await;
+        });
+
+        Ok::<_, Error>((tx_b, r?))
+    });
+    let (tx_b, second) = second?;
+
+    // The deferred memo must not be re-issued into the new transaction
+    assert!(
+        matches!(first, Err(Error::DigestMismatch)),
+        "unexpected memo signing result: {first:?}"
+    );
+
+    // The new transaction is unaffected, so remains in sync with the device
+    assert_eq!(
+        second,
+        sign_memo(&tx_b, &tx_out_public_key, &view_public).await?
+    );
+
+    Ok(())
+}
+
+/// Sign a fixed memo using the provided transaction
+async fn sign_memo<T: Device + Send>(
+    tx: &TransactionHandle<T>,
+    tx_out_public_key: &TxOutPublic,
+    view_public: &SubaddressViewPublic,
+) -> Result<[u8; 16], Error> {
+    tx.memo_sign(
+        DEFAULT_SUBADDRESS_INDEX,
+        tx_out_public_key,
+        view_public,
+        &[0, 1],
+        &[0xaa; 48],
+    )
+    .await
 }
