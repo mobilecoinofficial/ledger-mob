@@ -2,8 +2,8 @@ use mc_core::slip10::Mnemonic;
 
 use ledger_mob_core::engine::Engine;
 use ledger_mob_tests::transaction::{
-    blind_signing_retry, refuses_pending_approval, retry_after_timeout, test, test_with_memos,
-    TRANSACTIONS,
+    blind_message_length_retry, blind_signing_retry, refuses_pending_approval, retry_after_timeout,
+    test, test_with_memos, TRANSACTIONS,
 };
 
 mod helpers;
@@ -188,6 +188,47 @@ async fn tx_blind_signing_retry() -> anyhow::Result<()> {
         || approve_tx(&e),
     )
     .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_blind_message_length_retry() -> anyhow::Result<()> {
+    let _ = simplelog::SimpleLogger::init(log::LevelFilter::Debug, Default::default());
+
+    let mnemonic = Mnemonic::from_phrase(MNEMONIC)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    e.enable_blind_signing();
+
+    blind_message_length_retry(e.clone(), || approve_tx(&e)).await
+}
+
+/// Disabling blind signing must not cancel a pending summary transaction
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_summary_unaffected_by_blind_signing_disable() -> anyhow::Result<()> {
+    let _ = simplelog::SimpleLogger::init(log::LevelFilter::Debug, Default::default());
+
+    let mnemonic = Mnemonic::from_phrase(TRANSACTIONS[2].mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    e.unlock();
+    e.enable_blind_signing();
+
+    test(
+        e.clone(),
+        || async {
+            e.disable_blind_signing();
+            approve_tx(&e).await
+        },
+        &TRANSACTIONS[2],
+    )
+    .await
+    .unwrap();
+
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -315,12 +315,19 @@ fn handle_btn<RNG: CryptoRng>(
         }
         UiState::AppInfo(ref mut a) => a.update(btn),
         UiState::Settings(ref mut a) => {
-            // Update fog id on exit
-            let r = a.update(btn).map_exit(|fog_id| platform_set_fog_id(fog_id));
+            let r = a.update(btn);
 
-            // Update blind signing (session-scoped, disabled on app start).
-            // Applied on every event rather than on exit, as the host can
-            // replace this page and the change must not be lost (MOB-2026-M2)
+            // Each setting is applied when the user backs out of editing it
+            // rather than on exiting the page, as the host can replace this
+            // page and a completed change must not be lost (MOB-2026-M2)
+
+            // Update fog id (only written on change to avoid needless NVM writes)
+            let fog_id = a.fog_id();
+            if fog_id != platform_get_fog_id() {
+                platform_set_fog_id(&fog_id);
+            }
+
+            // Update blind signing (session-scoped, disabled on app start)
             engine.set_blind_signing(a.blind_signing());
 
             r
