@@ -129,10 +129,16 @@ clippy-fix:
 #     intrinsics used by the accelerated backends (selected on aarch64 hosts)
 #   - only specific tests with miri support are enabled, these are slow under
 #     miri (see the `default-miri` profile in `.config/nextest.toml`)
+#   - `tx_summary` is ignored under miri by default due to its run time, so
+#     `--run-ignored all` is needed to include it. Override `MIRI_TESTS` to
+#     skip it, e.g. `make miri MIRI_TESTS="miri_function ring_sign test_sign"`
+#   - if the build fails with `E0460: found possibly newer version of crate
+#     std` the cached miri build is stale, run `cd core && cargo miri clean`
 MIRI_RUSTFLAGS=--cfg keccak_backend="soft" --cfg sha2_backend="soft"
+MIRI_TESTS ?= miri_function tx_summary ring_sign test_sign
 
 miri:
-	cd core && RUSTFLAGS='$(RUSTFLAGS) $(MIRI_RUSTFLAGS)' cargo miri nextest run --no-default-features --features alloc,mlsag,ident,memo,summary,std -j4 -- miri_function tx_summary ring_sign test_sign
+	cd core && RUSTFLAGS='$(RUSTFLAGS) $(MIRI_RUSTFLAGS)' cargo miri nextest run --no-default-features --features alloc,mlsag,ident,memo,summary,std -j4 --run-ignored all -- $(MIRI_TESTS)
 
 clean:
 	rm -rf target fw/target

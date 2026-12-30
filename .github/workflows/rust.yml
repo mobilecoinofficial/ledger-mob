@@ -122,7 +122,8 @@ jobs:
       run: cargo miri setup
 
     - name: Run miri tests
-      run: make miri
+      # NOTE: this overrides the default `make miri` tests as tx_summary is too expensive to run on CI infrastructure
+      run: make miri MIRI_TESTS="miri_function ring_sign test_sign"
 
   # Build command line tooling
   build-cli:
