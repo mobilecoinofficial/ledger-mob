@@ -1,9 +1,9 @@
 use mc_core::slip10::Mnemonic;
 
-use ledger_mob_core::engine::Engine;
+use ledger_mob_core::engine::{Engine, TotalKind};
 use ledger_mob_tests::transaction::{
     blind_message_length_retry, blind_signing_retry, refuses_pending_approval, retry_after_timeout,
-    test, test_with_memos, TRANSACTIONS,
+    test, test_change_only, test_with_memos, TRANSACTIONS,
 };
 
 mod helpers;
@@ -92,6 +92,30 @@ async fn tx4() -> anyhow::Result<()> {
     e.unlock();
 
     test(e.clone(), || approve_tx(&e), &TRANSACTIONS[3])
+        .await
+        .unwrap();
+
+    Ok(())
+}
+
+/// Change only transaction, consolidating inputs to our change address
+#[tokio::test(flavor = "multi_thread")]
+async fn tx5() -> anyhow::Result<()> {
+    let _ = simplelog::TermLogger::init(
+        log::LevelFilter::Debug,
+        Default::default(),
+        TerminalMode::Mixed,
+        ColorChoice::Auto,
+    );
+
+    let mnemonic = Mnemonic::from_phrase(TRANSACTIONS[4].mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    e.unlock();
+
+    test(e.clone(), || approve_tx(&e), &TRANSACTIONS[4])
         .await
         .unwrap();
 
@@ -245,6 +269,45 @@ async fn tx_retry_after_timeout() -> anyhow::Result<()> {
     retry_after_timeout(e.clone(), || approve_tx(&e), &TRANSACTIONS[2])
         .await
         .unwrap();
+
+    Ok(())
+}
+
+/// A transaction that only pays our change address is accepted, with a
+/// report that has no outputs and a total equal to the fee (MOB-2026-L1.3)
+#[tokio::test(flavor = "multi_thread")]
+async fn tx_change_only() -> anyhow::Result<()> {
+    let _ = simplelog::SimpleLogger::init(log::LevelFilter::Debug, Default::default());
+
+    let v = &TRANSACTIONS[4];
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    let e = TestEngine::new(Engine::new(TestDriver::new(seed)));
+
+    e.unlock();
+
+    test_change_only(e.clone(), v).await.unwrap();
+
+    let prefix = v.tx_req().tx_prefix;
+
+    let engine = e.engine.lock().unwrap();
+    let report = engine.report().expect("no report available");
+
+    assert!(
+        report.outputs.is_empty(),
+        "unexpected outputs: {:?}",
+        report.outputs
+    );
+    assert_eq!(
+        &report.totals[..],
+        &[(
+            prefix.fee_token_id.into(),
+            TotalKind::Ours,
+            prefix.fee as i128
+        )],
+        "total is not the fee"
+    );
 
     Ok(())
 }

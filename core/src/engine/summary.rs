@@ -21,6 +21,11 @@ use crate::{apdu::tx::TxPrivateKey, helpers::digest_public_address};
 
 use super::Error;
 
+/// Maximum number of declared transaction inputs. Inputs are only digested
+/// (never stored) so this bounds progress arithmetic rather than storage
+/// (MOB-2026-L1.4)
+pub const MAX_INPUTS: usize = u16::MAX as usize;
+
 /// Wrapper for streaming tx summaries
 pub struct Summarizer<const MAX_RECORDS: usize = 16> {
     state: SummaryState,
@@ -71,6 +76,10 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
         if num_inputs == 0 || num_outputs == 0 {
             return Err(Error::SummaryInitFailed);
         }
+        // Bound declared counts to what the report can hold (MOB-2026-L1.4)
+        if num_outputs > MAX_RECORDS || num_inputs > MAX_INPUTS {
+            return Err(Error::SummaryInitFailed);
+        }
 
         // Setup verifier
         let verifier = Some(TxSummaryStreamingVerifierCtx::new(
@@ -116,6 +125,11 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
     ) -> Result<(), Error> {
         // Check we have some inputs / outputs (MOB-06.3)
         if num_inputs == 0 || num_outputs == 0 {
+            return Err(Error::SummaryInitFailed);
+        }
+        // Bound declared counts to what the report can hold, so host-chosen
+        // counts cannot wrap the progress arithmetic (MOB-2026-L1.4)
+        if num_outputs > MAX_RECORDS || num_inputs > MAX_INPUTS {
             return Err(Error::SummaryInitFailed);
         }
 
@@ -371,7 +385,13 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
 
     /// Fetch summarizer progress (n / 100)
     pub fn progress(&self) -> usize {
-        let total = self.num_inputs + self.num_outputs + 1;
+        // Saturating arithmetic so host-chosen counts can neither wrap the
+        // divisor to zero nor overflow the index, total is always >= 1
+        // (MOB-2026-L1.4)
+        let total = self
+            .num_inputs
+            .saturating_add(self.num_outputs)
+            .saturating_add(1);
 
         #[cfg(feature = "log")]
         log::debug!("progress: {:?} / {}", self.state, total);
@@ -379,12 +399,12 @@ impl<const MAX_RECORDS: usize> Summarizer<MAX_RECORDS> {
         let index = match self.state {
             SummaryState::Init => 0,
             SummaryState::AddTxOut(n) => n,
-            SummaryState::AddTxIn(n) => self.num_outputs + n,
-            SummaryState::Ready => self.num_outputs + self.num_inputs,
-            SummaryState::Complete => self.num_outputs + self.num_inputs + 1,
+            SummaryState::AddTxIn(n) => self.num_outputs.saturating_add(n),
+            SummaryState::Ready => self.num_outputs.saturating_add(self.num_inputs),
+            SummaryState::Complete => total,
         };
 
-        index * 100 / total
+        (index.min(total).saturating_mul(100)) / total
     }
 
     /// Fetch report from summarizer (must be called after `finalize`)
@@ -412,6 +432,53 @@ mod test {
     use ledger_mob_tests::transaction::TRANSACTIONS;
 
     use super::*;
+
+    /// Progress arithmetic saturates at the maximum legal counts and never
+    /// divides by zero (MOB-2026-L1.4)
+    #[test]
+    fn progress_saturates() {
+        let account = TRANSACTIONS[2].account();
+        let change = PublicSubaddress::from(&account.subaddress(CHANGE_SUBADDRESS_INDEX));
+        let message = [0u8; 32];
+
+        let mut s = Summarizer::<16>::new(
+            &message,
+            BlockVersion::MAX,
+            16,
+            MAX_INPUTS,
+            account.view_private_key(),
+            &change,
+        )
+        .expect("init summarizer");
+
+        assert_eq!(s.progress(), 0);
+        s.state = SummaryState::AddTxIn(MAX_INPUTS);
+        assert!(s.progress() <= 100);
+        s.state = SummaryState::Ready;
+        assert!(s.progress() <= 100);
+        s.state = SummaryState::Complete;
+        assert_eq!(s.progress(), 100);
+
+        // Counts beyond the report capacity are refused
+        assert!(Summarizer::<16>::new(
+            &message,
+            BlockVersion::MAX,
+            17,
+            1,
+            account.view_private_key(),
+            &change
+        )
+        .is_err());
+        assert!(Summarizer::<16>::new(
+            &message,
+            BlockVersion::MAX,
+            1,
+            MAX_INPUTS + 1,
+            account.view_private_key(),
+            &change
+        )
+        .is_err());
+    }
 
     #[test]
     #[cfg_attr(miri, ignore = "Ignored by default due to excessive run time")]

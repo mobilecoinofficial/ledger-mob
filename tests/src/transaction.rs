@@ -70,6 +70,10 @@ pub const TRANSACTIONS: &[TransactionExpectation<'static>] = &[
     }, TransactionExpectation {
         mnemonic: "duck deal pretty pen thunder economy wide common goose fit engine main aisle curtain choose cube claim snake enroll detect brief history float unit",
         request: include_str!("../vectors/tx4.json"),
+    }, TransactionExpectation {
+        // Change only, consolidates three inputs to our change address
+        mnemonic: "duck deal pretty pen thunder economy wide common goose fit engine main aisle curtain choose cube claim snake enroll detect brief history float unit",
+        request: include_str!("../vectors/tx5.json"),
     },
 ];
 
@@ -572,4 +576,61 @@ where
             "expected not-displayable refusal, received: {r:?}"
         )),
     }
+}
+
+/// Load the summary for a transaction that only pays our change address (as
+/// when consolidating inputs), checking this is accepted and left pending
+/// approval (MOB-2026-L1.3).
+///
+/// Change is not listed as an output in the summary report, so the report
+/// for this has a fee and a total but no outputs, callers check how this is
+/// presented for approval.
+pub async fn test_change_only<'a, T>(t: T, tx: &TransactionExpectation<'a>) -> anyhow::Result<()>
+where
+    T: Device + Send,
+{
+    let req = tx.tx_req();
+    let account = tx.account();
+
+    // Initialise transaction
+    let mut signer = TransactionHandle::new(
+        TxConfig {
+            account_index: 0,
+            num_memos: 0,
+            num_rings: req.rings.len(),
+            request_timeout: Duration::from_millis(500),
+            user_timeout: Duration::from_secs(3),
+        },
+        Arc::new(Mutex::new(DeviceHandle::from(t))),
+    )
+    .await?;
+
+    let (_signing_data, summary, unblinding, digest) =
+        req.get_signing_data(&mut rand::rng()).unwrap();
+    let unblinding = unblinding.expect("transaction has no summary");
+
+    // Check the host side verifier agrees there is nothing but the fee to
+    // report, so the device is being offered a change only transaction
+    let mut m = [0u8; 32];
+    m.copy_from_slice(&digest.0[..]);
+    let (_digest, report) = verify_tx_summary(
+        &m,
+        &summary,
+        &unblinding,
+        account.view_private_key().clone().inner(),
+        PublicSubaddress::from(&account.subaddress(CHANGE_SUBADDRESS_INDEX)),
+    )
+    .map_err(|e| anyhow::anyhow!("change only summary rejected by verifier: {e:?}"))?;
+    anyhow::ensure!(
+        report.outputs.is_empty(),
+        "expected no outputs in change only report: {:?}",
+        report.outputs
+    );
+
+    signer
+        .set_tx_summary(req.block_version, &digest.0, &summary, &unblinding)
+        .await
+        .map_err(|e| anyhow::anyhow!("change only summary refused: {e:?}"))?;
+
+    Ok(())
 }

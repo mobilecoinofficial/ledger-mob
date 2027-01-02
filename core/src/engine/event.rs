@@ -213,7 +213,9 @@ impl Event {
             TxComplete::INS => decode_event::<TxComplete>(buff),
 
             TxInfoReq::INS => decode_event::<TxInfoReq>(buff),
-            _ => unimplemented!(),
+            // Reject unknown instructions instead of panicking, the firmware
+            // maps this to an APDU error for the host (MOB-2026-L1.1, V-002)
+            _ => Err(ApduError::InvalidVariant),
         }
     }
 
@@ -362,6 +364,7 @@ impl<'a> From<IdentSignReq<'a>> for Event {
         // Cannot fail: `IdentSignReq::decode` rejects URIs longer than
         // `IDENT_MAX_URI_LEN` and challenges longer than `IDENT_MAX_CHALLENGE_LEN`,
         // the same constants that size these buffers
+        // (MOB-2026-L1.8 fixed by MOB-2026-M6.2)
         Event::IdentSign {
             ident_index: i.identity_index,
             ident_uri: heapless::String::try_from(i.identity_uri).unwrap(),
@@ -497,6 +500,7 @@ impl<'a> From<TxSetMessage<'a>> for Event {
     fn from(a: TxSetMessage<'a>) -> Self {
         // Cannot fail: `TxSetMessage::decode` rejects messages longer than
         // `TX_MESSAGE_MAX_LEN`, the same constant that sizes this buffer
+        // (MOB-2026-L1.7 fixed by MOB-2026-M6.2)
         Event::TxSetMessage(heapless::Vec::from_slice(a.message).unwrap())
     }
 }

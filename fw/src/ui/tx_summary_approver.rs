@@ -71,6 +71,17 @@ impl TxSummaryApprover {
         report: &TxSummaryUnblindingReport<RECORDS, TOTALS>,
         digest: TxDigest,
     ) -> Result<Self, Error> {
+        // Refuse reports with no totals, the approver's page navigation
+        // assumes at least one (MOB-2026-L1.3).
+        //
+        // A report may have no outputs: change is not listed as an output,
+        // so a transaction that only pays our change address (consolidating
+        // inputs, for example) has a fee and a total but nothing else to
+        // show. The output pages are skipped for these.
+        if report.totals.is_empty() {
+            return Err(Error::NotDisplayable);
+        }
+
         // Check every page with the layouts used to render these
         for (_entity, token_id, value) in report.outputs.iter() {
             Value::new_unsigned(*value, *token_id)?;
@@ -104,7 +115,9 @@ impl TxSummaryApprover {
         use TxSummaryApproverState::*;
 
         match (self.state, btn) {
-            // Transaction overview (first page)
+            // Transaction overview (first page), skipping the output pages
+            // where the report has no outputs
+            (Init, ButtonEvent::RightButtonRelease) if self.num_outputs == 0 => self.state = Fee,
             (Init, ButtonEvent::RightButtonRelease) => self.state = Op(0),
 
             // Passthrough to address renderer if available
@@ -131,9 +144,10 @@ impl TxSummaryApprover {
                     None => return UiResult::None,
                 };
 
-                let h = match &report.outputs[n].0 {
-                    TransactionEntity::OurAddress(h) => h,
-                    TransactionEntity::OtherAddress(h) => h,
+                // Bounds-safe lookup (MOB-2026-L1.3)
+                let h = match report.outputs.get(n).map(|o| &o.0) {
+                    Some(TransactionEntity::OurAddress(h)) => h,
+                    Some(TransactionEntity::OtherAddress(h)) => h,
                     _ => return UiResult::None,
                 };
 
@@ -154,6 +168,10 @@ impl TxSummaryApprover {
             }
 
             // Fee information
+            // Bounds-safe navigation, `overflow-checks` are disabled in the
+            // firmware so a wrapped index would not be caught, the guard
+            // keeps `num_outputs - 1` from wrapping (MOB-2026-L1.3)
+            (Fee, ButtonEvent::LeftButtonRelease) if self.num_outputs == 0 => self.state = Init,
             (Fee, ButtonEvent::LeftButtonRelease) => self.state = Op(self.num_outputs - 1),
             (Fee, ButtonEvent::RightButtonRelease) => self.state = Total(0),
 
@@ -166,7 +184,10 @@ impl TxSummaryApprover {
             (Total(_n), ButtonEvent::RightButtonRelease) => self.state = Allow,
 
             // Approve page
-            (Allow, ButtonEvent::LeftButtonRelease) => self.state = Total(self.num_totals - 1),
+            // Bounds-safe navigation (MOB-2026-L1.3)
+            (Allow, ButtonEvent::LeftButtonRelease) => {
+                self.state = Total(self.num_totals.saturating_sub(1))
+            }
             (Allow, ButtonEvent::BothButtonsRelease) => return UiResult::Exit(true),
             (Allow, ButtonEvent::RightButtonRelease) => self.state = Deny,
 
@@ -220,8 +241,12 @@ impl TxSummaryApprover {
                 address.render(engine);
             }
             Op(n) => {
-                // Fetch balance change information
-                let (entity, token_id, value) = &report.outputs[n];
+                // Fetch balance change information, bounds-safe (MOB-2026-L1.3)
+                let Some((entity, token_id, value)) = report.outputs.get(n) else {
+                    "NO OUTPUT".place(Location::Middle, Layout::Centered, false);
+                    screen_util::screen_update();
+                    return;
+                };
 
                 // Lay out value and token id, in full over as many lines as
                 // this requires (MOB-2026-M6)
@@ -282,8 +307,12 @@ impl TxSummaryApprover {
             }
             // Totals
             Total(n) => {
-                // Fetch total information
-                let (token_id, total_kind, value) = &report.totals[n];
+                // Fetch total information, bounds-safe (MOB-2026-L1.3)
+                let Some((token_id, total_kind, value)) = report.totals.get(n) else {
+                    "NO TOTAL".place(Location::Middle, Layout::Centered, false);
+                    screen_util::screen_update();
+                    return;
+                };
 
                 let value = total_value(*value, total_kind, *token_id);
                 let title_str = fmt_title("Total", n, self.num_totals, &mut title_buff);

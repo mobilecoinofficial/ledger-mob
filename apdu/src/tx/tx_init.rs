@@ -166,7 +166,8 @@ impl<'a> Decode<'a> for TxSetMessage<'a> {
         index += 4;
 
         // Check message length is within protocol bounds (the engine stores
-        // this in a fixed-size buffer) and the full buffer is present (MOB-06.8)
+        // this in a fixed-size buffer) and the full buffer is present
+        // (MOB-06.8, MOB-2026-L1.7 fixed by MOB-2026-M6.2)
         if l > TX_MESSAGE_MAX_LEN || buff.len() < index + l {
             return Err(ApduError::InvalidLength);
         }

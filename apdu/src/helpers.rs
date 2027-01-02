@@ -151,8 +151,9 @@ pub(crate) mod pt {
 
         d.copy_from_slice(&buff[..32]);
 
-        // TODO: propagate error
-        let c = CompressedRistretto::from_slice(&d).unwrap();
+        // Cannot fail for a 32 byte array, propagated rather than unwrapped
+        // so decoding never panics (MOB-2026-L1.12)
+        let c = CompressedRistretto::from_slice(&d).map_err(|_| ApduError::InvalidLength)?;
         let p = P::from(c);
 
         Ok((p, 32))

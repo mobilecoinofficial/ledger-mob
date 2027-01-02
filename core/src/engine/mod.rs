@@ -134,6 +134,7 @@ pub struct Engine<DRV: Driver, RNG: CryptoRng> {
 
     message: Vec<u8, MSG_SIZE>,
 
+    /// Number of rings started in this transaction, at most `num_rings`
     ring_count: usize,
 
     function: Function,
@@ -442,12 +443,11 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
                     payload,
                 );
 
-                // Update memo counter
-                self.state = State::BuildMemos(n + 1);
-
-                // There is no condition under which the application can
-                // sign enough memos for this to overflow (MOB-06.10)
-                assert_ne!(n + 1, usize::MAX);
+                // Update memo counter. There is no condition under which the
+                // application can sign enough memos for this to overflow,
+                // the counter saturates rather than panicking if it ever
+                // does (MOB-06.10, MOB-2026-L1.11)
+                self.state = State::BuildMemos(n.saturating_add(1));
 
                 // Return HMAC
                 return Ok(r);
@@ -707,7 +707,11 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
             State::SignRing(_) => self
                 .function
                 .ring_signer_ref()
-                .map(|v| compute_ring_progress(v.progress(), self.ring_count, self.num_rings)),
+                // `ring_count` includes the ring in progress
+                .map(|v| {
+                    let ring = self.ring_count.saturating_sub(1);
+                    compute_ring_progress(v.progress(), ring, self.num_rings)
+                }),
             _ => None,
         }
     }
@@ -894,22 +898,26 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
         real_index: u8,
         onetime_private_key: Option<TxOnetimeKey>,
     ) -> Result<Output, Error> {
+        // Reject rings beyond the count declared in `TxInit`. This bounds the
+        // ring counter (and thus the progress arithmetic) by a host-declared
+        // `u8`, so neither can overflow. Checked before any key derivation
+        // so there is nothing to zeroize on failure (MOB-06.1, MOB-2026-L1.11)
+        if self.ring_count >= self.num_rings {
+            #[cfg(feature = "log")]
+            log::error!("all {} declared rings already started", self.num_rings);
+
+            self.function.clear();
+            self.state = State::Error;
+            return Err(Error::RingInitFailed);
+        }
+        self.ring_count += 1;
+
         // Preload keys for onetime_private_key recovery on real input
         let mut account = self.get_account(self.account_index);
         let mut subaddress = account.subaddress(subaddress_index);
 
         #[cfg(feature = "log")]
         log::info!("using subaddress {}: {:#?}", subaddress_index, subaddress);
-
-        // Count signed rings
-        if self.function.ring_signer_ref().is_some() {
-            // If we're already in ring signing mode, increment counter
-            self.ring_count += 1;
-
-            // There is no real-world condition where this -can- overflow
-            // as this would require a transaction containing 2^32 rings (MOB-06.1)
-            assert!(self.ring_count < usize::MAX);
-        }
 
         // Setup ring signer context
         let ctx = self.function.ring_signer_init(
@@ -1004,6 +1012,21 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
             return Err(Error::InvalidLength);
         }
 
+        // Reject unsupported block versions instead of panicking, checked
+        // before any key derivation so there is nothing to zeroize on failure
+        // (MOB-2026-L1.2, V-012)
+        let block_version = match BlockVersion::try_from(block_version) {
+            Ok(v) => v,
+            Err(_) => {
+                #[cfg(feature = "log")]
+                log::error!("unsupported block version: {}", block_version);
+
+                self.function.clear();
+                self.state = State::Error;
+                return Err(Error::SummaryInitFailed);
+            }
+        };
+
         let mut account = self.get_account(self.account_index);
         let change_subaddress =
             PublicSubaddress::from(&account.subaddress(CHANGE_SUBADDRESS_INDEX));
@@ -1011,7 +1034,7 @@ impl<DRV: Driver, RNG: CryptoRng> Engine<DRV, RNG> {
         // Setup summarizer context
         if let Err(e) = self.function.summarizer_init(
             message,
-            BlockVersion::try_from(block_version).unwrap(),
+            block_version,
             num_outputs as usize,
             num_inputs as usize,
             account.view_private_key(),
@@ -1134,14 +1157,12 @@ fn compute_ring_progress(current: usize, ring: usize, total_rings: usize) -> usi
         return 0;
     }
 
-    let t = current + (ring * 100);
+    // The engine bounds `ring` below `total_rings` and `current` by 100,
+    // saturate and clamp regardless so this can neither overflow nor
+    // exceed 100% (MOB-2026-L1.11)
+    let t = current.saturating_add(ring.saturating_mul(100));
     let v = t / total_rings;
 
-    // Panic in _debug builds_ (testing only) if we exceed
-    // 100% when calculating progress
-    debug_assert!(v <= 100);
-
-    // Otherwise clamp to a maximum of 100
     v.min(100)
 }
 
@@ -1502,6 +1523,100 @@ mod test {
         assert_eq!(r.state(), Some(State::Summary(SummaryState::Init)));
     }
 
+    /// Unsupported block versions are rejected with an error rather than a
+    /// panic, and the engine can be re-used afterwards (MOB-2026-L1.2, V-012)
+    #[test]
+    fn summary_init_rejects_bad_block_version() {
+        let mut e = Engine::new(TestDriver::new());
+
+        e.update(&Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        })
+        .expect("Init transaction");
+
+        let evt = Event::TxSummaryInit {
+            message: [0xbb; 32],
+            block_version: 99,
+            num_outputs: 1,
+            num_inputs: 1,
+        };
+        assert_eq!(e.update(&evt), Err(Error::SummaryInitFailed));
+        assert_eq!(e.state(), State::Error);
+
+        // Error is idle, so a new transaction is accepted
+        e.update(&Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        })
+        .expect("Init transaction");
+        assert_eq!(e.state(), State::BuildMemos(0));
+    }
+
+    /// Declared input / output counts are bounded so host-chosen values cannot
+    /// wrap the progress arithmetic (MOB-2026-L1.4)
+    #[test]
+    fn summary_init_rejects_oversized_counts() {
+        let cases = [
+            (MAX_RECORDS as u32 + 1, 1),
+            (1, summary::MAX_INPUTS as u32 + 1),
+            (u32::MAX, u32::MAX),
+        ];
+
+        for (num_outputs, num_inputs) in cases {
+            let mut e = Engine::new(TestDriver::new());
+            e.update(&Event::TxInit {
+                account_index: 0,
+                num_rings: 1,
+            })
+            .expect("Init transaction");
+
+            let evt = Event::TxSummaryInit {
+                message: [0xbb; 32],
+                block_version: 3,
+                num_outputs,
+                num_inputs,
+            };
+            assert_eq!(
+                e.update(&evt),
+                Err(Error::SummaryInitFailed),
+                "outputs: {num_outputs} inputs: {num_inputs}"
+            );
+            assert_eq!(e.state(), State::Error);
+        }
+
+        // Maximum legal counts are accepted
+        let mut e = Engine::new(TestDriver::new());
+        e.update(&Event::TxInit {
+            account_index: 0,
+            num_rings: 1,
+        })
+        .expect("Init transaction");
+        e.update(&Event::TxSummaryInit {
+            message: [0xbb; 32],
+            block_version: 3,
+            num_outputs: MAX_RECORDS as u32,
+            num_inputs: summary::MAX_INPUTS as u32,
+        })
+        .expect("Init summary");
+        assert_eq!(e.state(), State::Summary(SummaryState::Init));
+    }
+
+    /// Unknown instructions are an error, not a panic (MOB-2026-L1.1, V-002)
+    #[test]
+    fn parse_unknown_ins_is_error() {
+        use ledger_mob_apdu::ApduError;
+
+        assert!(matches!(
+            Event::parse(0xff, &[]),
+            Err(ApduError::InvalidVariant)
+        ));
+        assert!(matches!(
+            Event::parse(0xff, &[0u8; 64]),
+            Err(ApduError::InvalidVariant)
+        ));
+    }
+
     /// A pending identity request cannot be replaced by the host (MOB-2026-H2, V-003)
     #[cfg(feature = "ident")]
     #[test]
@@ -1718,11 +1833,79 @@ mod test {
             (50, 1, 2, 75),
             (100, 1, 2, 100),
             (0, 2, 2, 100),
+            // Out of range values clamp rather than panicking (MOB-2026-L1.11)
+            (100, 2, 2, 100),
+            (100, 5, 1, 100),
+            (usize::MAX, usize::MAX, 1, 100),
+            (50, 1, 0, 0),
         ];
 
         for (c, r, t, e) in tests {
             let p = compute_ring_progress(*c, *r, *t);
             assert_eq!(p, *e, "progress error ({}.{}/{})", *r, *c, *t);
+        }
+    }
+
+    /// Rings beyond the count declared in `TxInit` are refused, so the ring
+    /// counter is bounded by a host-declared `u8` (MOB-2026-L1.11)
+    #[test]
+    fn ring_init_rejects_undeclared_rings() {
+        let ring_init = Event::TxRingInit {
+            ring_size: RING_SIZE as u8,
+            value: 100,
+            token_id: 0,
+            real_index: 0,
+            subaddress_index: 0,
+            onetime_private_key: None,
+        };
+
+        // Setup an approved blind transaction declaring `num_rings`
+        let ready_engine = |num_rings: u8| {
+            let mut e = Engine::new(TestDriver::new());
+            e.set_blind_signing(true);
+
+            e.update(&Event::TxInit {
+                account_index: 0,
+                num_rings,
+            })
+            .expect("Init transaction");
+            e.update(&Event::TxSetMessage(
+                heapless::Vec::from_slice(&[0xaa; 32]).unwrap(),
+            ))
+            .expect("Set message");
+
+            let digest = e.digest().clone();
+            e.approve(&digest);
+            assert_eq!(e.state(), State::Ready);
+
+            e
+        };
+
+        for num_rings in 0..=3u8 {
+            let mut e = ready_engine(num_rings);
+
+            // Every declared ring is accepted
+            for n in 0..num_rings {
+                e.update(&ring_init)
+                    .unwrap_or_else(|err| panic!("init ring {n}/{num_rings}: {err:?}"));
+                assert_eq!(e.state(), State::SignRing(RingState::Init));
+                assert!(e.progress().unwrap() <= 100);
+            }
+
+            // The next is refused, failing the transaction
+            assert_eq!(
+                e.update(&ring_init),
+                Err(Error::RingInitFailed),
+                "ring {num_rings}/{num_rings}"
+            );
+            assert_eq!(e.state(), State::Error);
+
+            // Error is idle, so a new transaction is accepted
+            e.update(&Event::TxInit {
+                account_index: 0,
+                num_rings: 1,
+            })
+            .expect("Init transaction");
         }
     }
 

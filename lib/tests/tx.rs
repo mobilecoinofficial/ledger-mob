@@ -13,7 +13,8 @@ use ledger_mob_apdu::{
 };
 use ledger_mob_tests::transaction::{
     blind_message_length_retry, blind_signing_retry, refuses_pending_approval, retry_after_timeout,
-    test, test_not_displayable, test_with_memos, TransactionExpectation, TRANSACTIONS,
+    test, test_change_only, test_not_displayable, test_with_memos, TransactionExpectation,
+    TRANSACTIONS,
 };
 use ledger_sim::*;
 
@@ -91,6 +92,30 @@ async fn tx4() -> anyhow::Result<()> {
 
     // Run transaction signing test
     test(t, || approve_tx(&s, 3, BUTTONS_SUMMARY), v).await?;
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
+/// Change only transaction, consolidating inputs to our change address
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "summary"), ignore = "requires summary feature to run")]
+async fn tx5() -> anyhow::Result<()> {
+    let v = &TRANSACTIONS[4];
+
+    // Generate mnemonic
+    // NOTE TX MNEMONIC MUST MATCH OBJECT
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+    info!("using mnemonic: '{}'", mnemonic.phrase());
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Run transaction signing test
+    test(t, || approve_tx(&s, 5, BUTTONS_CHANGE_ONLY), v).await?;
 
     // Exit simulator
     d.exit(s).await?;
@@ -401,6 +426,72 @@ async fn tx_not_displayable() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A transaction that only pays our change address (consolidating inputs,
+/// for example) has no outputs to list. This is offered for approval with
+/// the output pages skipped, rather than refused (MOB-2026-L1.3)
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "summary"), ignore = "requires summary feature to run")]
+async fn tx_change_only() -> anyhow::Result<()> {
+    let v = &TRANSACTIONS[4];
+
+    // Generate mnemonic
+    // NOTE TX MNEMONIC MUST MATCH OBJECT
+    let mnemonic = Mnemonic::from_phrase(v.mnemonic)?;
+    let seed = mnemonic.to_seed("");
+
+    // Setup simulator
+    let (d, s, t) = setup(Some(format!("hex:{}", hex::encode(seed)))).await;
+
+    // Load the summary, the only output pays our change address
+    test_change_only(t, v).await?;
+
+    let out_dir = PathBuf::from("../target/ui");
+    let _ = std::fs::create_dir_all(&out_dir);
+
+    // Walk the approver, each step is a button press and the page this must
+    // land on. The overview moves straight to the fee (and back) as there
+    // are no output pages.
+    let steps: &[(Option<Button>, &str)] = &[
+        (None, "Request"),
+        (Some(Button::Right), "Fee"),
+        (Some(Button::Left), "Request"),
+        (Some(Button::Right), "Fee"),
+        (Some(Button::Right), "Total  (1/1)"),
+        (Some(Button::Right), "Approve Transaction?"),
+        (Some(Button::Left), "Total  (1/1)"),
+        (Some(Button::Left), "Fee"),
+    ];
+
+    for (i, (button, text)) in steps.iter().enumerate() {
+        if let Some(b) = button {
+            s.button(*b, Action::PressAndRelease).await?;
+        }
+
+        // Match on the current screen, the accumulated event list would
+        // also match pages already visited
+        s.wait_event(EventFilter::CurrentScreen, Duration::from_secs(5), &|e| {
+            e.text.contains(text)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("step {i}: expected '{text}': {e:?}"))?;
+
+        for page in ["Send", "Receive", "Swap", "NO OUTPUT"] {
+            assert!(
+                !screen_contains(&s, page).await,
+                "step {i}: unexpected output page '{page}'"
+            );
+        }
+
+        let img = s.screenshot().await?;
+        img.save(out_dir.join(format!("tx-change-only.{i}.png")))?;
+    }
+
+    // Exit simulator
+    d.exit(s).await?;
+
+    Ok(())
+}
+
 const BUTTONS_BLIND: &[Button] = &[
     // Right button to move to warning screen
     Button::Right,
@@ -420,6 +511,18 @@ const BUTTONS_SUMMARY: &[Button] = &[
     // Right button to show send
     Button::Right,
     // Right button to show fee
+    Button::Right,
+    // Right button to show allow
+    Button::Right,
+    // Both buttons to select allow
+    Button::Both,
+];
+
+/// Approval for a change only transaction, there are no output pages
+const BUTTONS_CHANGE_ONLY: &[Button] = &[
+    // Right button to show fee
+    Button::Right,
+    // Right button to show balance
     Button::Right,
     // Right button to show allow
     Button::Right,

@@ -128,8 +128,10 @@ impl RingSigner {
         token_id: u64,
         onetime_private_key: Option<TxOnetimeKey>,
     ) -> Result<Self, Error> {
-        // Check ring size and real index are valid (MOB-06.4)
-        if ring_size > RING_SIZE || real_index > RING_SIZE || real_index > ring_size {
+        // Check ring size and real index are valid, an empty ring would
+        // divide by zero in the MLSAG context and a real index equal to the
+        // ring size can never be matched (MOB-06.4, MOB-2026-L1.5)
+        if ring_size == 0 || ring_size > RING_SIZE || real_index >= ring_size {
             return Err(Error::RingInitFailed);
         }
         // Check message length is valid
@@ -177,8 +179,10 @@ impl RingSigner {
         token_id: u64,
         onetime_private_key: Option<TxOnetimeKey>,
     ) -> Result<(), Error> {
-        // Check ring size and real inputs are valid (MOB-06.4)
-        if ring_size > RING_SIZE || real_index > RING_SIZE || real_index > ring_size {
+        // Check ring size and real index are valid, an empty ring would
+        // divide by zero in the MLSAG context and a real index equal to the
+        // ring size can never be matched (MOB-06.4, MOB-2026-L1.5)
+        if ring_size == 0 || ring_size > RING_SIZE || real_index >= ring_size {
             return Err(Error::RingInitFailed);
         }
         // Check message length is valid

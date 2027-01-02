@@ -27,9 +27,12 @@ pub struct Address<const N: usize> {
 impl<const N: usize> Address<N> {
     #[cfg_attr(feature = "noinline", inline(never))]
     pub fn new(address: &PublicSubaddress, fog_id: FogId, fog_authority_sig: &[u8]) -> Self {
-        // Encode address to string
-        let value =
-            b58_encode_public_address::<N>(address, fog_id.url(), fog_authority_sig).unwrap();
+        // Encode address to string. This cannot fail for the fixed-size
+        // inputs and buffers used by the app, if it ever does the value is
+        // left empty and rendered as an error rather than panicking
+        // (MOB-2026-L1.12)
+        let value = b58_encode_public_address::<N>(address, fog_id.url(), fog_authority_sig)
+            .unwrap_or_default();
 
         // Compute number of pages for display (b58 is always printable ASCII)
         let num_pages = Text::str(&value).map(|t| t.pages()).unwrap_or(1);
@@ -75,6 +78,10 @@ impl<const N: usize> Address<N> {
 
         // Render the current page of the address
         match Text::str(&self.value) {
+            // Encoding failed, see `Address::new` (MOB-2026-L1.12)
+            _ if self.value.is_empty() => {
+                "B58 ENCODE ERROR".place(Location::Middle, Layout::Centered, false)
+            }
             Ok(t) => t.place("Address", self.page),
             // Unreachable, b58 is printable ASCII
             Err(_) => "CANNOT DISPLAY".place(Location::Middle, Layout::Centered, false),
