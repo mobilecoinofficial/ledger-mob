@@ -1,0 +1,4 @@
+
+# Consider the test vector files binary (don't try to diff 50k files)
+tests/vectors/* binary
+

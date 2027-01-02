@@ -71,10 +71,14 @@ impl TxSummaryApprover {
         report: &TxSummaryUnblindingReport<RECORDS, TOTALS>,
         digest: TxDigest,
     ) -> Result<Self, Error> {
-        // Refuse reports with no outputs or totals, the approver has nothing
-        // to show and its page navigation assumes at least one of each
-        // (MOB-2026-L1.3)
-        if report.outputs.is_empty() || report.totals.is_empty() {
+        // Refuse reports with no totals, the approver's page navigation
+        // assumes at least one (MOB-2026-L1.3).
+        //
+        // A report may have no outputs: change is not listed as an output,
+        // so a transaction that only pays our change address (consolidating
+        // inputs, for example) has a fee and a total but nothing else to
+        // show. The output pages are skipped for these.
+        if report.totals.is_empty() {
             return Err(Error::NotDisplayable);
         }
 
@@ -111,7 +115,9 @@ impl TxSummaryApprover {
         use TxSummaryApproverState::*;
 
         match (self.state, btn) {
-            // Transaction overview (first page)
+            // Transaction overview (first page), skipping the output pages
+            // where the report has no outputs
+            (Init, ButtonEvent::RightButtonRelease) if self.num_outputs == 0 => self.state = Fee,
             (Init, ButtonEvent::RightButtonRelease) => self.state = Op(0),
 
             // Passthrough to address renderer if available
@@ -163,10 +169,10 @@ impl TxSummaryApprover {
 
             // Fee information
             // Bounds-safe navigation, `overflow-checks` are disabled in the
-            // firmware so a wrapped index would not be caught (MOB-2026-L1.3)
-            (Fee, ButtonEvent::LeftButtonRelease) => {
-                self.state = Op(self.num_outputs.saturating_sub(1))
-            }
+            // firmware so a wrapped index would not be caught, the guard
+            // keeps `num_outputs - 1` from wrapping (MOB-2026-L1.3)
+            (Fee, ButtonEvent::LeftButtonRelease) if self.num_outputs == 0 => self.state = Init,
+            (Fee, ButtonEvent::LeftButtonRelease) => self.state = Op(self.num_outputs - 1),
             (Fee, ButtonEvent::RightButtonRelease) => self.state = Total(0),
 
             // List of totals
